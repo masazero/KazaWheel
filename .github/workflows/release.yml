@@ -53,6 +53,14 @@ jobs:
           Compress-Archive -Path out/lightweight/* -DestinationPath "out/release/KazaWheel-$tag-win-x64-lightweight.zip" -Force
           Compress-Archive -Path out/standalone/* -DestinationPath "out/release/KazaWheel-$tag-win-x64-standalone.zip" -Force
 
+      - name: Verify autostart script with Windows PowerShell 5.1
+        shell: cmd
+        run: |
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$errors = $null; [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'scripts\register-autostart.ps1').Path, [ref]$null, [ref]$errors); if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }"
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\register-autostart.ps1 -ExePath dist-standalone\KazaWheel.exe
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$t = Get-ScheduledTask -TaskName 'KazaWheel_AutoStart'; if (-not $t -or $t.Principal.RunLevel -ne 'Highest') { throw 'Scheduled task verification failed' }"
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\register-autostart.ps1 -Unregister
+
       - name: Build Windows Installer (Inno Setup 6)
         shell: pwsh
         run: |

@@ -1,11 +1,11 @@
-<#
+﻿<#
 .SYNOPSIS
     KazaWheel を Windows ログオン時に管理者権限（UAC ダイアログなし）で自動起動するよう
     タスクスケジューラに登録／解除するスクリプトです。
 
 .EXAMPLE
     # 管理者 PowerShell で実行して登録
-    .\scripts\register-autostart.ps1 -ExePath "C:\Tools\KazaWheel\KazaWheel.exe"
+    .\scripts\register-autostart.ps1 -ExePath "C:\Program Files\KazaWheel\KazaWheel.exe"
 
 .EXAMPLE
     # 自動起動を解除
@@ -20,17 +20,18 @@ param(
 $ErrorActionPreference = "Stop"
 $taskName = "KazaWheel_AutoStart"
 
-$currentPrincipal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+$currentIdentity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$currentPrincipal = New-Object Security.Principal.WindowsPrincipal($currentIdentity)
 if (-not $currentPrincipal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    throw "このスクリプトは「管理者として実行」した PowerShell から実行してください。"
+    throw "This script must be run from an elevated (Administrator) PowerShell."
 }
 
 if ($Unregister) {
     if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
         Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
-        Write-Host "タスク '$taskName' を削除しました。" -ForegroundColor Green
+        Write-Host "Removed scheduled task: $taskName" -ForegroundColor Green
     } else {
-        Write-Host "タスク '$taskName' は登録されていません。" -ForegroundColor Yellow
+        Write-Host "Scheduled task not found: $taskName" -ForegroundColor Yellow
     }
     exit 0
 }
@@ -42,12 +43,13 @@ if ([string]::IsNullOrWhiteSpace($ExePath)) {
 
 $resolvedPath = (Resolve-Path $ExePath).Path
 if (-not (Test-Path $resolvedPath)) {
-    throw "実行ファイルが見つかりません: $resolvedPath"
+    throw "Executable not found: $resolvedPath"
 }
 
+$userId = $currentIdentity.Name
 $action = New-ScheduledTaskAction -Execute $resolvedPath -WorkingDirectory (Split-Path $resolvedPath -Parent)
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-$principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User $userId
+$principal = New-ScheduledTaskPrincipal -UserId $userId -LogonType Interactive -RunLevel Highest
 $settings = New-ScheduledTaskSettingsSet `
     -AllowStartIfOnBatteries `
     -DontStopIfGoingOnBatteries `
@@ -60,8 +62,7 @@ Register-ScheduledTask `
     -Trigger $trigger `
     -Principal $principal `
     -Settings $settings `
-    -Description "KazaWheel をログオン時に管理者権限で自動起動します" `
+    -Description "Launch KazaWheel elevated at Windows logon without UAC prompt" `
     -Force | Out-Null
 
-Write-Host "自動起動タスク '$taskName' を登録しました: $resolvedPath" -ForegroundColor Green
-Write-Host "今すぐ起動するには次を実行してください: Start-ScheduledTask -TaskName '$taskName'" -ForegroundColor Cyan
+Write-Host "Registered autostart task '$taskName' for $userId -> $resolvedPath" -ForegroundColor Green

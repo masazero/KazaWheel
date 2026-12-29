@@ -1,5 +1,5 @@
 ﻿#ifndef AppVersion
-  #define AppVersion "0.3.0"
+  #define AppVersion "0.3.1"
 #endif
 
 #ifndef SourceDir
@@ -27,7 +27,6 @@ Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\KazaWheel.exe
-AppMutex=Local\KazaWheel_SingleInstance_Mutex
 CloseApplications=yes
 
 [Languages]
@@ -49,7 +48,7 @@ Name: "{autodesktop}\KazaWheel"; Filename: "{app}\KazaWheel.exe"; Tasks: desktop
 
 [Run]
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\register-autostart.ps1"" -ExePath ""{app}\KazaWheel.exe"""; StatusMsg: "自動起動タスクを登録しています..."; Flags: runhidden waituntilterminated; Tasks: autostart
-Filename: "{app}\KazaWheel.exe"; Description: "KazaWheel を今すぐ起動する"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\KazaWheel.exe"; WorkingDir: "{app}"; Description: "KazaWheel を今すぐ起動する"; Flags: nowait postinstall skipifsilent runascurrentuser
 
 [UninstallRun]
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\register-autostart.ps1"" -Unregister"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveKazaWheelAutoStart"
