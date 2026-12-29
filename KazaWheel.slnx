@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/KazaWheel.App/KazaWheel.App.csproj" />
+    <Project Path="src/KazaWheel.Core/KazaWheel.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/KazaWheel.Core.Tests/KazaWheel.Core.Tests.csproj" />
+  </Folder>
+</Solution>

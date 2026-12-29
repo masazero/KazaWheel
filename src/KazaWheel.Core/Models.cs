@@ -1,0 +1,54 @@
+namespace KazaWheel.Core;
+
+public readonly record struct PointInt(int X, int Y);
+
+public readonly record struct RectInt(int Left, int Top, int Right, int Bottom)
+{
+    public int Width => Math.Max(0, Right - Left);
+    public int Height => Math.Max(0, Bottom - Top);
+    public bool IsEmpty => Width == 0 || Height == 0;
+
+    public bool Contains(PointInt point) =>
+        !IsEmpty &&
+        point.X >= Left &&
+        point.X < Right &&
+        point.Y >= Top &&
+        point.Y < Bottom;
+}
+
+public sealed record WindowCandidate(
+    nint Handle,
+    string ClassName,
+    bool IsVisible,
+    bool IsCloaked,
+    bool IsDisabled,
+    bool HasNoActivateStyle,
+    bool IsForeground);
+
+public sealed record WheelInput(
+    PointInt Cursor,
+    int WheelDelta,
+    bool IsShiftDown,
+    bool IsCtrlDown,
+    bool IsAltDown,
+    bool IsInjected,
+    bool IsOverTaskbar,
+    WindowCandidate? WindowUnderCursor);
+
+public sealed record KazaWheelSettings(
+    bool EnableActivateOnWheel = true,
+    bool EnableShiftHorizontalScroll = true,
+    bool EnableTaskbarVolumeScroll = true,
+    bool InvertHorizontalScroll = false,
+    float VolumeStepPercent = 4.0f,
+    bool UnmuteOnVolumeUp = true,
+    bool IsPaused = false);
+
+public sealed record WheelDecision(
+    bool SuppressOriginalWheel,
+    nint? ActivateWindowHandle,
+    int? InjectHorizontalDelta,
+    float? VolumeNotches)
+{
+    public static readonly WheelDecision PassThrough = new(false, null, null, null);
+}

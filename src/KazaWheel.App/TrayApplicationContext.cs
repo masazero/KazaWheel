@@ -1,0 +1,198 @@
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows.Forms;
+using KazaWheel.App.Native;
+using KazaWheel.Core;
+
+namespace KazaWheel.App;
+
+/// <summary>
+/// System tray resident ApplicationContext providing quick toggles, volume step selection,
+/// pause/resume, and manual taskbar volume-icon rescan.
+/// </summary>
+internal sealed class TrayApplicationContext : ApplicationContext
+{
+    private volatile KazaWheelSettings _settings = new();
+
+    private readonly TaskbarVolumeLocator _volumeLocator;
+    private readonly MouseHookService _hookService;
+    private readonly NotifyIcon _notifyIcon;
+    private readonly Icon _activeIcon;
+    private readonly Icon _pausedIcon;
+
+    private readonly ToolStripMenuItem _statusItem;
+    private readonly ToolStripMenuItem _pauseItem;
+    private readonly ToolStripMenuItem _activateItem;
+    private readonly ToolStripMenuItem _shiftHorizontalItem;
+    private readonly ToolStripMenuItem _taskbarVolumeItem;
+    private readonly ToolStripMenuItem _step2Item;
+    private readonly ToolStripMenuItem _step4Item;
+    private readonly ToolStripMenuItem _step5Item;
+
+    public TrayApplicationContext()
+    {
+        _volumeLocator = new TaskbarVolumeLocator();
+        _hookService = new MouseHookService(
+            new WindowActivator(),
+            new HorizontalScrollInjector(),
+            new CoreAudioVolumeController(),
+            _volumeLocator,
+            () => _settings);
+
+        _activeIcon = CreateTrayIcon(isPaused: false);
+        _pausedIcon = CreateTrayIcon(isPaused: true);
+
+        _statusItem = new ToolStripMenuItem("状態: 動作中") { Enabled = false };
+        _pauseItem = new ToolStripMenuItem("一時停止", null, (_, _) => TogglePause()) { CheckOnClick = false };
+
+        _activateItem = new ToolStripMenuItem("ホイールでカーソル直下をアクティブ化", null, (_, _) =>
+        {
+            _settings = _settings with { EnableActivateOnWheel = !_settings.EnableActivateOnWheel };
+            SyncMenuChecks();
+        });
+
+        _shiftHorizontalItem = new ToolStripMenuItem("Shift + ホイールで横スクロール", null, (_, _) =>
+        {
+            _settings = _settings with { EnableShiftHorizontalScroll = !_settings.EnableShiftHorizontalScroll };
+            SyncMenuChecks();
+        });
+
+        _taskbarVolumeItem = new ToolStripMenuItem("スピーカーアイコン上で音量調整", null, (_, _) =>
+        {
+            _settings = _settings with { EnableTaskbarVolumeScroll = !_settings.EnableTaskbarVolumeScroll };
+            SyncMenuChecks();
+        });
+
+        _step2Item = new ToolStripMenuItem("2%", null, (_, _) => SetVolumeStep(2.0f));
+        _step4Item = new ToolStripMenuItem("4%（標準）", null, (_, _) => SetVolumeStep(4.0f));
+        _step5Item = new ToolStripMenuItem("5%", null, (_, _) => SetVolumeStep(5.0f));
+
+        var volumeStepMenu = new ToolStripMenuItem("音量ステップ幅");
+        volumeStepMenu.DropDownItems.AddRange([_step2Item, _step4Item, _step5Item]);
+
+        _notifyIcon = new NotifyIcon
+        {
+            Icon = _activeIcon,
+            Text = "KazaWheel（動作中）",
+            Visible = true,
+        };
+        _notifyIcon.MouseClick += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Left)
+            {
+                TogglePause();
+            }
+        };
+
+        var rescanItem = new ToolStripMenuItem("音量アイコン位置を再検出", null, (_, _) =>
+        {
+            _volumeLocator.RequestRefreshAsync();
+            _notifyIcon.ShowBalloonTip(1500, "KazaWheel", "タスクバーの音量アイコン位置を再検出しました。", ToolTipIcon.Info);
+        });
+
+        var exitItem = new ToolStripMenuItem("終了", null, (_, _) => ExitThread());
+
+        var menu = new ContextMenuStrip();
+        menu.Opening += (_, _) => UpdateStatusLabel();
+        menu.Items.AddRange(
+        [
+            _statusItem,
+            new ToolStripSeparator(),
+            _activateItem,
+            _shiftHorizontalItem,
+            _taskbarVolumeItem,
+            volumeStepMenu,
+            new ToolStripSeparator(),
+            rescanItem,
+            _pauseItem,
+            new ToolStripSeparator(),
+            exitItem,
+        ]);
+
+        _notifyIcon.ContextMenuStrip = menu;
+
+        SyncMenuChecks();
+        _hookService.Start();
+    }
+
+    private void TogglePause()
+    {
+        _settings = _settings with { IsPaused = !_settings.IsPaused };
+        SyncMenuChecks();
+    }
+
+    private void SetVolumeStep(float stepPercent)
+    {
+        _settings = _settings with { VolumeStepPercent = stepPercent };
+        SyncMenuChecks();
+    }
+
+    private void SyncMenuChecks()
+    {
+        var s = _settings;
+        _pauseItem.Checked = s.IsPaused;
+        _activateItem.Checked = s.EnableActivateOnWheel;
+        _shiftHorizontalItem.Checked = s.EnableShiftHorizontalScroll;
+        _taskbarVolumeItem.Checked = s.EnableTaskbarVolumeScroll;
+
+        _step2Item.Checked = Math.Abs(s.VolumeStepPercent - 2.0f) < 0.1f;
+        _step4Item.Checked = Math.Abs(s.VolumeStepPercent - 4.0f) < 0.1f;
+        _step5Item.Checked = Math.Abs(s.VolumeStepPercent - 5.0f) < 0.1f;
+
+        _notifyIcon.Icon = s.IsPaused ? _pausedIcon : _activeIcon;
+        _notifyIcon.Text = s.IsPaused ? "KazaWheel（一時停止中）" : "KazaWheel（動作中）";
+        UpdateStatusLabel();
+    }
+
+    private void UpdateStatusLabel()
+    {
+        var state = _settings.IsPaused ? "一時停止中" : "動作中";
+        _statusItem.Text = $"状態: {state} / 音量アイコン: {_volumeLocator.GetStatusSummary()}";
+    }
+
+    private static Icon CreateTrayIcon(bool isPaused)
+    {
+        using var bitmap = new Bitmap(32, 32);
+        using (var g = Graphics.FromImage(bitmap))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Color.Transparent);
+
+            var fill = isPaused ? Color.FromArgb(140, 140, 140) : Color.FromArgb(30, 144, 255);
+            using var bgBrush = new SolidBrush(fill);
+            g.FillEllipse(bgBrush, 2, 2, 28, 28);
+
+            using var whitePen = new Pen(Color.White, 2.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            // Minimal pinwheel / mouse-wheel motif
+            g.DrawLine(whitePen, 16, 7, 16, 25);
+            g.DrawLine(whitePen, 7, 16, 25, 16);
+            g.DrawEllipse(whitePen, 12, 12, 8, 8);
+        }
+
+        var hIcon = bitmap.GetHicon();
+        try
+        {
+            using var temp = Icon.FromHandle(hIcon);
+            return (Icon)temp.Clone();
+        }
+        finally
+        {
+            DestroyIcon(hIcon);
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool DestroyIcon(nint hIcon);
+
+    protected override void ExitThreadCore()
+    {
+        _notifyIcon.Visible = false;
+        _hookService.Dispose();
+        _volumeLocator.Dispose();
+        _notifyIcon.Dispose();
+        _activeIcon.Dispose();
+        _pausedIcon.Dispose();
+        base.ExitThreadCore();
+    }
+}
