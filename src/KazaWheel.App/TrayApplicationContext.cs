@@ -23,6 +23,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly ToolStripMenuItem _statusItem;
     private readonly ToolStripMenuItem _pauseItem;
     private readonly ToolStripMenuItem _activateItem;
+    private readonly ToolStripMenuItem _focusControlItem;
     private readonly ToolStripMenuItem _shiftHorizontalItem;
     private readonly ToolStripMenuItem _taskbarVolumeItem;
     private readonly ToolStripMenuItem _step2Item;
@@ -48,6 +49,12 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _activateItem = new ToolStripMenuItem("ホイールでカーソル直下をアクティブ化", null, (_, _) =>
         {
             _settings = _settings with { EnableActivateOnWheel = !_settings.EnableActivateOnWheel };
+            SyncMenuChecks();
+        });
+
+        _focusControlItem = new ToolStripMenuItem("ホイールで入力欄にもフォーカス", null, (_, _) =>
+        {
+            _settings = _settings with { EnableFocusControlOnWheel = !_settings.EnableFocusControlOnWheel };
             SyncMenuChecks();
         });
 
@@ -99,6 +106,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _statusItem,
             new ToolStripSeparator(),
             _activateItem,
+            _focusControlItem,
             _shiftHorizontalItem,
             _taskbarVolumeItem,
             volumeStepMenu,
@@ -132,6 +140,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         var s = _settings;
         _pauseItem.Checked = s.IsPaused;
         _activateItem.Checked = s.EnableActivateOnWheel;
+        _focusControlItem.Checked = s.EnableFocusControlOnWheel;
         _shiftHorizontalItem.Checked = s.EnableShiftHorizontalScroll;
         _taskbarVolumeItem.Checked = s.EnableTaskbarVolumeScroll;
 

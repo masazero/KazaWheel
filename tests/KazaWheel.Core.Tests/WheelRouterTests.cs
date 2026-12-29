@@ -121,4 +121,67 @@ public sealed class WheelRouterTests
         Assert.Null(paused.ActivateWindowHandle);
         Assert.Null(paused.InjectHorizontalDelta);
     }
+
+    [Fact]
+    public void Route_ShiftWheelOverExcel_UsesExcelCtrlShiftWheelStrategy()
+    {
+        var excelWindow = new WindowCandidate(
+            Handle: 0x7777,
+            ClassName: "XLMAIN",
+            IsVisible: true,
+            IsCloaked: false,
+            IsDisabled: false,
+            HasNoActivateStyle: false,
+            IsForeground: true,
+            RawChildHandle: 0x7778,
+            RawChildClassName: "EXCEL7");
+
+        var input = new WheelInput(
+            Cursor: new PointInt(600, 400),
+            WheelDelta: -120,
+            IsShiftDown: true,
+            IsCtrlDown: false,
+            IsAltDown: false,
+            IsInjected: false,
+            IsOverTaskbar: false,
+            WindowUnderCursor: excelWindow);
+
+        var decision = WheelRouter.Route(input, new KazaWheelSettings(), VolumeRect);
+
+        Assert.True(decision.SuppressOriginalWheel);
+        Assert.Equal(HorizontalScrollStrategy.ExcelCtrlShiftWheel, decision.HorizontalStrategy);
+        Assert.Equal(-120, decision.InjectHorizontalDelta);
+    }
+
+    [Fact]
+    public void Route_NormalWheelOverActiveWindowInputField_RequestsControlFocusWithoutSuppressingScroll()
+    {
+        var activeExcel = new WindowCandidate(
+            Handle: 0x7777,
+            ClassName: "XLMAIN",
+            IsVisible: true,
+            IsCloaked: false,
+            IsDisabled: false,
+            HasNoActivateStyle: false,
+            IsForeground: true,
+            RawChildHandle: 0x7779,
+            RawChildClassName: "EXCEL<");
+
+        var input = new WheelInput(
+            Cursor: new PointInt(320, 65),
+            WheelDelta: -120,
+            IsShiftDown: false,
+            IsCtrlDown: false,
+            IsAltDown: false,
+            IsInjected: false,
+            IsOverTaskbar: false,
+            WindowUnderCursor: activeExcel);
+
+        var decision = WheelRouter.Route(input, new KazaWheelSettings(), VolumeRect);
+
+        Assert.False(decision.SuppressOriginalWheel);
+        Assert.Null(decision.ActivateWindowHandle);
+        Assert.Equal(new PointInt(320, 65), decision.FocusControlAtPoint);
+        Assert.Equal((nint)0x7779, decision.FocusChildWindowHandle);
+    }
 }

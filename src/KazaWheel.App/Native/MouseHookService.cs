@@ -130,9 +130,17 @@ internal sealed class MouseHookService : IDisposable
             TryEnqueue(() => _windowActivator.ActivateWindow(handle));
         }
 
+        if (decision.FocusControlAtPoint is PointInt focusPoint)
+        {
+            var childHandle = decision.FocusChildWindowHandle;
+            var childClass = decision.FocusChildClassName;
+            TryEnqueue(() => _windowActivator.FocusControlUnderCursor(focusPoint, childHandle, childClass));
+        }
+
         if (decision.InjectHorizontalDelta is int hDelta)
         {
-            TryEnqueue(() => _horizontalScrollInjector.InjectHorizontalWheel(hDelta));
+            var strategy = decision.HorizontalStrategy;
+            TryEnqueue(() => _horizontalScrollInjector.InjectHorizontalScroll(hDelta, strategy));
         }
     }
 

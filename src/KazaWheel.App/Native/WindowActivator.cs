@@ -1,13 +1,20 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Windows.Automation;
 using KazaWheel.Core;
 
 namespace KazaWheel.App.Native;
 
 /// <summary>
-/// Inspects windows under the cursor and reliably activates them on Windows 11,
-/// including UWP Store apps (ApplicationFrameWindow + CoreWindow) and WinUI 3 apps.
+/// Inspects windows under the cursor, reliably activates top-level windows on Windows 11
+/// (including UWP Store apps and WinUI 3 apps) without triggering Office Alt KeyTips,
+/// and focuses input fields / scrollable panes under the cursor via UI Automation + Win32 SetFocus.
 /// </summary>
 internal sealed class WindowActivator
 {
+    private PointInt _lastFocusPoint;
+    private long _lastFocusTimestampMs;
+
     public (bool IsOverTaskbar, WindowCandidate? Candidate) InspectWindowUnderCursor(PointInt cursor)
     {
         var rawHwnd = Win32Native.WindowFromPoint(new Win32Native.POINT { X = cursor.X, Y = cursor.Y });
@@ -42,6 +49,7 @@ internal sealed class WindowActivator
             targetClass = Win32Native.GetWindowClassName(popupHwnd);
         }
 
+        var rawChildClass = rawHwnd != targetHwnd ? Win32Native.GetWindowClassName(rawHwnd) : string.Empty;
         var style = Win32Native.GetWindowLongPtr(targetHwnd, Win32Native.GWL_STYLE);
         var exStyle = Win32Native.GetWindowLongPtr(targetHwnd, Win32Native.GWL_EXSTYLE);
 
@@ -52,7 +60,9 @@ internal sealed class WindowActivator
             IsCloaked: Win32Native.IsWindowCloaked(targetHwnd),
             IsDisabled: (style & Win32Native.WS_DISABLED) != 0,
             HasNoActivateStyle: (exStyle & Win32Native.WS_EX_NOACTIVATE) != 0,
-            IsForeground: IsAlreadyForeground(targetHwnd));
+            IsForeground: IsAlreadyForeground(targetHwnd),
+            RawChildHandle: rawHwnd,
+            RawChildClassName: rawChildClass);
 
         return (false, candidate);
     }
@@ -130,8 +140,107 @@ internal sealed class WindowActivator
             return;
         }
 
-        // Attempt 3: shell-assisted Alt+Tab style activation (reliable for stubborn UWP / Store apps on Win11).
-        Win32Native.SwitchToThisWindow(targetHwnd, fAltTab: true);
+        // Attempt 3: SwitchToThisWindow with fAltTab=false (fAltTab=true triggers Alt KeyTips in Office/Excel).
+        Win32Native.SwitchToThisWindow(targetHwnd, fAltTab: false);
+    }
+
+    public void FocusControlUnderCursor(PointInt cursor, nint? childHwnd, string? childClassName)
+    {
+        var nowMs = Stopwatch.GetTimestamp() * 1000 / Stopwatch.Frequency;
+        if (ControlFocusPolicy.ShouldSkipThrottledFocus(cursor, _lastFocusPoint, nowMs - _lastFocusTimestampMs))
+        {
+            return;
+        }
+
+        _lastFocusPoint = cursor;
+        _lastFocusTimestampMs = nowMs;
+
+        // First try UI Automation to focus modern non-HWND input fields (Excel Search/Formula Bar, Chrome inputs, WinUI 3 TextBox).
+        if (TryFocusViaUiAutomation(cursor))
+        {
+            return;
+        }
+
+        // Fallback: classic Win32 child input controls (Edit, RichEdit, EXCEL<, EXCEL7, ComboBox, etc.).
+        if (childHwnd is nint hwnd && hwnd != 0 && ControlFocusPolicy.IsFocusableWin32ChildClass(childClassName))
+        {
+            TryFocusWin32Child(hwnd);
+        }
+    }
+
+    private static bool TryFocusViaUiAutomation(PointInt cursor)
+    {
+        try
+        {
+            var element = AutomationElement.FromPoint(new System.Windows.Point(cursor.X, cursor.Y));
+            var current = element;
+
+            for (var depth = 0; depth < 4 && current is not null; depth++)
+            {
+                var controlType = current.Current.ControlType?.ProgrammaticName;
+                if (ControlFocusPolicy.IsFocusableControlType(controlType))
+                {
+                    if (!current.Current.IsEnabled || !current.Current.IsKeyboardFocusable)
+                    {
+                        return false;
+                    }
+
+                    if (current.Current.HasKeyboardFocus)
+                    {
+                        return true;
+                    }
+
+                    current.SetFocus();
+                    return true;
+                }
+
+                current = TreeWalker.ControlViewWalker.GetParent(current);
+            }
+        }
+        catch
+        {
+            // Ignore transient UIA failures (element vanished, cross-process timeout, etc.).
+        }
+
+        return false;
+    }
+
+    private static void TryFocusWin32Child(nint childHwnd)
+    {
+        var targetTid = Win32Native.GetWindowThreadProcessId(childHwnd, out _);
+        if (targetTid == 0)
+        {
+            return;
+        }
+
+        var guiInfo = new Win32Native.GUITHREADINFO
+        {
+            cbSize = (uint)Marshal.SizeOf<Win32Native.GUITHREADINFO>(),
+        };
+
+        if (Win32Native.GetGUIThreadInfo(targetTid, ref guiInfo) && guiInfo.hwndFocus == childHwnd)
+        {
+            return;
+        }
+
+        var currentTid = Win32Native.GetCurrentThreadId();
+        var attached = false;
+        try
+        {
+            if (targetTid != currentTid)
+            {
+                attached = Win32Native.AttachThreadInput(currentTid, targetTid, true);
+            }
+
+            Win32Native.SetFocus(childHwnd);
+        }
+        finally
+        {
+            if (attached)
+            {
+                Win32Native.AttachThreadInput(currentTid, targetTid, false);
+            }
+        }
     }
 
     private static bool IsAlreadyForeground(nint targetHwnd)

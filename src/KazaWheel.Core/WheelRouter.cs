@@ -4,7 +4,7 @@ namespace KazaWheel.Core;
 /// Pure decision router for WM_MOUSEWHEEL events.
 /// Priority:
 /// 1. Speaker icon hover -> master volume adjustment (suppresses original scroll).
-/// 2. Window under cursor -> foreground activation (when inactive & eligible).
+/// 2. Window under cursor -> foreground activation (when inactive) & input control focus.
 /// 3. Shift + wheel -> horizontal scroll injection (suppresses original vertical scroll).
 /// </summary>
 public static class WheelRouter
@@ -38,28 +38,52 @@ public static class WheelRouter
             activateHandle = input.WindowUnderCursor!.Handle;
         }
 
+        PointInt? focusPoint = null;
+        nint? focusChildHandle = null;
+        string? focusChildClass = null;
+
+        if (settings.EnableFocusControlOnWheel &&
+            !input.IsOverTaskbar &&
+            input.WindowUnderCursor is { Handle: not 0, IsVisible: true, IsCloaked: false, IsDisabled: false, HasNoActivateStyle: false } target &&
+            (target.IsForeground || activateHandle.HasValue))
+        {
+            focusPoint = input.Cursor;
+            if (target.RawChildHandle != 0 && target.RawChildHandle != target.Handle)
+            {
+                focusChildHandle = target.RawChildHandle;
+                focusChildClass = target.RawChildClassName;
+            }
+        }
+
         var shiftOnly = input.IsShiftDown && !input.IsCtrlDown && !input.IsAltDown;
         if (settings.EnableShiftHorizontalScroll && shiftOnly && !input.IsOverTaskbar)
         {
-            // Standard direction: wheel down (delta < 0) -> scroll right (positive HWHEEL delta).
-            var horizontalDelta = settings.InvertHorizontalScroll
-                ? input.WheelDelta
-                : -input.WheelDelta;
+            var strategy = HorizontalScrollPolicy.ResolveStrategy(
+                input.WindowUnderCursor?.ClassName,
+                input.WindowUnderCursor?.RawChildClassName);
+            var horizontalDelta = HorizontalScrollPolicy.ComputeDelta(
+                input.WheelDelta,
+                strategy,
+                settings.InvertHorizontalScroll);
 
             return new WheelDecision(
                 SuppressOriginalWheel: true,
                 ActivateWindowHandle: activateHandle,
                 InjectHorizontalDelta: horizontalDelta,
-                VolumeNotches: null);
+                VolumeNotches: null,
+                HorizontalStrategy: strategy);
         }
 
-        if (activateHandle.HasValue)
+        if (activateHandle.HasValue || focusPoint.HasValue)
         {
             return new WheelDecision(
                 SuppressOriginalWheel: false,
                 ActivateWindowHandle: activateHandle,
                 InjectHorizontalDelta: null,
-                VolumeNotches: null);
+                VolumeNotches: null,
+                FocusControlAtPoint: focusPoint,
+                FocusChildWindowHandle: focusChildHandle,
+                FocusChildClassName: focusChildClass);
         }
 
         return WheelDecision.PassThrough;

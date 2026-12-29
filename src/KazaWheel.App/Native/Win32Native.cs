@@ -12,6 +12,9 @@ internal static class Win32Native
     public const int VK_SHIFT = 0x10;
     public const int VK_CONTROL = 0x11;
     public const int VK_MENU = 0x12;
+    public const int VK_LSHIFT = 0xA0;
+    public const int VK_RSHIFT = 0xA1;
+    public const int VK_LCONTROL = 0xA2;
 
     public const uint GA_ROOT = 2;
 
@@ -24,7 +27,11 @@ internal static class Win32Native
     public const uint ASFW_ANY = 0xFFFFFFFF;
 
     public const uint INPUT_MOUSE = 0;
-    public const uint MOUSEEVENTF_HWHEEL = 0x01000;
+    public const uint INPUT_KEYBOARD = 1;
+    public const uint MOUSEEVENTF_WHEEL = 0x0800;
+    public const uint MOUSEEVENTF_HWHEEL = 0x1000;
+    public const uint KEYEVENTF_KEYUP = 0x0002;
+    public const uint MAPVK_VK_TO_VSC = 0;
 
     // Magic tag written into dwExtraInfo so our own WH_MOUSE_LL hook ignores injected events.
     public static readonly nuint InjectedExtraInfo = 0x4B5A5748; // "KZWH"
@@ -36,6 +43,29 @@ internal static class Win32Native
     {
         public int X;
         public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct GUITHREADINFO
+    {
+        public uint cbSize;
+        public uint flags;
+        public nint hwndActive;
+        public nint hwndFocus;
+        public nint hwndCapture;
+        public nint hwndMenuOwner;
+        public nint hwndMoveSize;
+        public nint hwndCaret;
+        public RECT rcCaret;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -114,6 +144,9 @@ internal static class Win32Native
     public static extern short GetAsyncKeyState(int vKey);
 
     [DllImport("user32.dll")]
+    public static extern uint MapVirtualKey(uint uCode, uint uMapType);
+
+    [DllImport("user32.dll")]
     public static extern nint WindowFromPoint(POINT point);
 
     [DllImport("user32.dll")]
@@ -132,6 +165,13 @@ internal static class Win32Native
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool BringWindowToTop(nint hwnd);
+
+    [DllImport("user32.dll")]
+    public static extern nint SetFocus(nint hwnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetGUIThreadInfo(uint idThread, ref GUITHREADINFO lpgui);
 
     [DllImport("user32.dll")]
     public static extern void SwitchToThisWindow(nint hwnd, [MarshalAs(UnmanagedType.Bool)] bool fAltTab);
@@ -173,6 +213,41 @@ internal static class Win32Native
     public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
 
     public static bool IsKeyDown(int vKey) => (GetAsyncKeyState(vKey) & 0x8000) != 0;
+
+    public static INPUT CreateKeyInput(int virtualKey, bool keyUp) =>
+        new()
+        {
+            type = INPUT_KEYBOARD,
+            u = new INPUTUNION
+            {
+                ki = new KEYBDINPUT
+                {
+                    wVk = (ushort)virtualKey,
+                    wScan = (ushort)MapVirtualKey((uint)virtualKey, MAPVK_VK_TO_VSC),
+                    dwFlags = keyUp ? KEYEVENTF_KEYUP : 0,
+                    time = 0,
+                    dwExtraInfo = InjectedExtraInfo,
+                },
+            },
+        };
+
+    public static INPUT CreateWheelInput(uint flags, int delta) =>
+        new()
+        {
+            type = INPUT_MOUSE,
+            u = new INPUTUNION
+            {
+                mi = new MOUSEINPUT
+                {
+                    dx = 0,
+                    dy = 0,
+                    mouseData = unchecked((uint)delta),
+                    dwFlags = flags,
+                    time = 0,
+                    dwExtraInfo = InjectedExtraInfo,
+                },
+            },
+        };
 
     public static string GetWindowClassName(nint hwnd)
     {

@@ -1,5 +1,11 @@
 namespace KazaWheel.Core;
 
+public enum HorizontalScrollStrategy
+{
+    StandardHWheel,
+    ExcelCtrlShiftWheel,
+}
+
 public readonly record struct PointInt(int X, int Y);
 
 public readonly record struct RectInt(int Left, int Top, int Right, int Bottom)
@@ -23,7 +29,9 @@ public sealed record WindowCandidate(
     bool IsCloaked,
     bool IsDisabled,
     bool HasNoActivateStyle,
-    bool IsForeground);
+    bool IsForeground,
+    nint RawChildHandle = 0,
+    string RawChildClassName = "");
 
 public sealed record WheelInput(
     PointInt Cursor,
@@ -37,6 +45,7 @@ public sealed record WheelInput(
 
 public sealed record KazaWheelSettings(
     bool EnableActivateOnWheel = true,
+    bool EnableFocusControlOnWheel = true,
     bool EnableShiftHorizontalScroll = true,
     bool EnableTaskbarVolumeScroll = true,
     bool InvertHorizontalScroll = false,
@@ -48,7 +57,11 @@ public sealed record WheelDecision(
     bool SuppressOriginalWheel,
     nint? ActivateWindowHandle,
     int? InjectHorizontalDelta,
-    float? VolumeNotches)
+    float? VolumeNotches,
+    HorizontalScrollStrategy HorizontalStrategy = HorizontalScrollStrategy.StandardHWheel,
+    PointInt? FocusControlAtPoint = null,
+    nint? FocusChildWindowHandle = null,
+    string? FocusChildClassName = null)
 {
     public static readonly WheelDecision PassThrough = new(false, null, null, null);
 }
