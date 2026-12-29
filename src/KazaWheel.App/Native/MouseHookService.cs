@@ -8,15 +8,17 @@ namespace KazaWheel.App.Native;
 
 /// <summary>
 /// Installs a global WH_MOUSE_LL hook and delegates all side effects (window activation,
-/// horizontal scroll injection, Core Audio volume changes) to a background worker thread
-/// so the hook callback always completes in sub-millisecond time.
+/// input control focus, tab switching, horizontal scroll injection, Core Audio volume changes)
+/// to a background worker thread so the hook callback always completes in sub-millisecond time.
 /// </summary>
 internal sealed class MouseHookService : IDisposable
 {
     private readonly WindowActivator _windowActivator;
     private readonly HorizontalScrollInjector _horizontalScrollInjector;
+    private readonly TabSwitchInjector _tabSwitchInjector;
     private readonly CoreAudioVolumeController _volumeController;
     private readonly TaskbarVolumeLocator _volumeLocator;
+    private readonly TabStripLocator _tabStripLocator;
     private readonly Func<KazaWheelSettings> _settingsProvider;
 
     // Keep delegate rooted for the lifetime of the hook to prevent GC collection.
@@ -30,14 +32,18 @@ internal sealed class MouseHookService : IDisposable
     public MouseHookService(
         WindowActivator windowActivator,
         HorizontalScrollInjector horizontalScrollInjector,
+        TabSwitchInjector tabSwitchInjector,
         CoreAudioVolumeController volumeController,
         TaskbarVolumeLocator volumeLocator,
+        TabStripLocator tabStripLocator,
         Func<KazaWheelSettings> settingsProvider)
     {
         _windowActivator = windowActivator;
         _horizontalScrollInjector = horizontalScrollInjector;
+        _tabSwitchInjector = tabSwitchInjector;
         _volumeController = volumeController;
         _volumeLocator = volumeLocator;
+        _tabStripLocator = tabStripLocator;
         _settingsProvider = settingsProvider;
 
         _hookProc = HookCallback;
@@ -90,6 +96,16 @@ internal sealed class MouseHookService : IDisposable
                         _volumeLocator.RequestRefreshIfStale(TimeSpan.FromSeconds(3));
                     }
 
+                    var isOverTabStrip = false;
+                    if (settings.EnableTabSwitchOnWheel && !isOverTaskbar && candidate is { Handle: not 0 })
+                    {
+                        isOverTabStrip = _tabStripLocator.IsPointOverTabStrip(
+                            candidate.Handle,
+                            candidate.ClassName,
+                            candidate.RawChildClassName,
+                            cursor);
+                    }
+
                     var input = new WheelInput(
                         Cursor: cursor,
                         WheelDelta: wheelDelta,
@@ -98,7 +114,8 @@ internal sealed class MouseHookService : IDisposable
                         IsAltDown: Win32Native.IsKeyDown(Win32Native.VK_MENU),
                         IsInjected: false,
                         IsOverTaskbar: isOverTaskbar,
-                        WindowUnderCursor: candidate);
+                        WindowUnderCursor: candidate,
+                        IsOverTabStrip: isOverTabStrip);
 
                     var decision = WheelRouter.Route(input, settings, _volumeLocator.GetCachedVolumeHitRect());
                     DispatchDecision(decision, settings);
@@ -122,6 +139,23 @@ internal sealed class MouseHookService : IDisposable
                 notches,
                 settings.VolumeStepPercent,
                 settings.UnmuteOnVolumeUp));
+            return;
+        }
+
+        if (decision.TabSwitch is TabSwitchCommand tabCommand)
+        {
+            var activateHandle = decision.ActivateWindowHandle;
+            TryEnqueue(() =>
+            {
+                if (activateHandle is nint hwnd)
+                {
+                    _windowActivator.ActivateWindow(hwnd);
+                    // Brief pause so newly activated window receives the tab-switch shortcut cleanly.
+                    Thread.Sleep(25);
+                }
+
+                _tabSwitchInjector.SwitchTab(tabCommand);
+            });
             return;
         }
 

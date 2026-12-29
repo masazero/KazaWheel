@@ -184,4 +184,68 @@ public sealed class WheelRouterTests
         Assert.Equal(new PointInt(320, 65), decision.FocusControlAtPoint);
         Assert.Equal((nint)0x7779, decision.FocusChildWindowHandle);
     }
+
+    [Fact]
+    public void Route_WheelOverChromeTabStrip_SwitchesTabWithCtrlPageDownAndSuppressesWheel()
+    {
+        var chrome = new WindowCandidate(
+            Handle: 0x8888,
+            ClassName: "Chrome_WidgetWin_1",
+            IsVisible: true,
+            IsCloaked: false,
+            IsDisabled: false,
+            HasNoActivateStyle: false,
+            IsForeground: true);
+
+        var input = new WheelInput(
+            Cursor: new PointInt(240, 20),
+            WheelDelta: -120,
+            IsShiftDown: false,
+            IsCtrlDown: false,
+            IsAltDown: false,
+            IsInjected: false,
+            IsOverTaskbar: false,
+            WindowUnderCursor: chrome,
+            IsOverTabStrip: true);
+
+        var decision = WheelRouter.Route(input, new KazaWheelSettings(), VolumeRect);
+
+        Assert.True(decision.SuppressOriginalWheel);
+        Assert.NotNull(decision.TabSwitch);
+        Assert.Equal(TabSwitchDirection.Next, decision.TabSwitch!.Direction);
+        Assert.Equal(TabSwitchShortcut.CtrlPageUpDown, decision.TabSwitch.Shortcut);
+        Assert.Null(decision.FocusControlAtPoint);
+    }
+
+    [Fact]
+    public void Route_WheelUpOverInactiveExplorerTabStrip_ActivatesAndSwitchesPreviousWithCtrlTab()
+    {
+        var explorer = new WindowCandidate(
+            Handle: 0x9999,
+            ClassName: "CabinetWClass",
+            IsVisible: true,
+            IsCloaked: false,
+            IsDisabled: false,
+            HasNoActivateStyle: false,
+            IsForeground: false);
+
+        var input = new WheelInput(
+            Cursor: new PointInt(180, 18),
+            WheelDelta: 120,
+            IsShiftDown: false,
+            IsCtrlDown: false,
+            IsAltDown: false,
+            IsInjected: false,
+            IsOverTaskbar: false,
+            WindowUnderCursor: explorer,
+            IsOverTabStrip: true);
+
+        var decision = WheelRouter.Route(input, new KazaWheelSettings(), VolumeRect);
+
+        Assert.True(decision.SuppressOriginalWheel);
+        Assert.Equal((nint)0x9999, decision.ActivateWindowHandle);
+        Assert.NotNull(decision.TabSwitch);
+        Assert.Equal(TabSwitchDirection.Previous, decision.TabSwitch!.Direction);
+        Assert.Equal(TabSwitchShortcut.CtrlTab, decision.TabSwitch.Shortcut);
+    }
 }

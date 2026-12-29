@@ -41,29 +41,44 @@ jobs:
           -p:IncludeNativeLibrariesForSelfExtract=true
           -o dist-standalone
 
-      - name: Package release ZIPs
+      - name: Package portable ZIPs
         shell: pwsh
         run: |
           $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "dev" }
-          New-Item -ItemType Directory -Force -Path out/lightweight, out/standalone, out/zips | Out-Null
+          New-Item -ItemType Directory -Force -Path out/lightweight, out/standalone, out/release | Out-Null
 
           Copy-Item dist-lightweight/KazaWheel.exe, scripts/register-autostart.ps1, README.md out/lightweight/
           Copy-Item dist-standalone/KazaWheel.exe, scripts/register-autostart.ps1, README.md out/standalone/
 
-          Compress-Archive -Path out/lightweight/* -DestinationPath "out/zips/KazaWheel-$tag-win-x64-lightweight.zip" -Force
-          Compress-Archive -Path out/standalone/* -DestinationPath "out/zips/KazaWheel-$tag-win-x64-standalone.zip" -Force
+          Compress-Archive -Path out/lightweight/* -DestinationPath "out/release/KazaWheel-$tag-win-x64-lightweight.zip" -Force
+          Compress-Archive -Path out/standalone/* -DestinationPath "out/release/KazaWheel-$tag-win-x64-standalone.zip" -Force
+
+      - name: Build Windows Installer (Inno Setup 6)
+        shell: pwsh
+        run: |
+          $rawTag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "0.0.0-dev" }
+          $ver = $rawTag.TrimStart('v')
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            throw "Inno Setup 6 ISCC.exe not found at $iscc"
+          }
+          & $iscc "/DAppVersion=$ver" "/DSourceDir=..\dist-standalone" "/DOutputDir=..\out\release" "installer\KazaWheel.iss"
+          if ($LASTEXITCODE -ne 0) {
+            throw "ISCC failed with exit code $LASTEXITCODE"
+          }
+          Get-ChildItem out/release
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
           name: KazaWheel-win-x64
-          path: out/zips/*.zip
+          path: out/release/*
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: >
-          gh release create ${{ github.ref_name }} out/zips/*.zip
+          gh release create ${{ github.ref_name }} out/release/*
           --title "KazaWheel ${{ github.ref_name }} (Windows 11)"
-          --notes "Windows 11 向けビルド済み実行ファイルです。`.NET 8` 未導入の PC は `standalone` 版、導入済み PC は `lightweight` 版をご利用ください。"
+          --notes "Windows 11 向けビルド済みパッケージです。`Setup.exe`（インストーラ版・自動起動タスク自動登録付き）をそのまま実行するのがおすすめです。ポータブル版（`standalone.zip` / `lightweight.zip`）も同梱しています。"

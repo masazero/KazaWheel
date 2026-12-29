@@ -4,8 +4,9 @@ namespace KazaWheel.Core;
 /// Pure decision router for WM_MOUSEWHEEL events.
 /// Priority:
 /// 1. Speaker icon hover -> master volume adjustment (suppresses original scroll).
-/// 2. Window under cursor -> foreground activation (when inactive) & input control focus.
-/// 3. Shift + wheel -> horizontal scroll injection (suppresses original vertical scroll).
+/// 2. Tab strip hover (no modifiers) -> switch tabs + activate window (suppresses original scroll).
+/// 3. Shift + wheel -> horizontal scroll injection + activate window (suppresses original scroll).
+/// 4. Normal wheel -> foreground activation (when inactive) & input control focus.
 /// </summary>
 public static class WheelRouter
 {
@@ -38,21 +39,21 @@ public static class WheelRouter
             activateHandle = input.WindowUnderCursor!.Handle;
         }
 
-        PointInt? focusPoint = null;
-        nint? focusChildHandle = null;
-        string? focusChildClass = null;
-
-        if (settings.EnableFocusControlOnWheel &&
+        if (settings.EnableTabSwitchOnWheel &&
+            noModifiers &&
             !input.IsOverTaskbar &&
-            input.WindowUnderCursor is { Handle: not 0, IsVisible: true, IsCloaked: false, IsDisabled: false, HasNoActivateStyle: false } target &&
-            (target.IsForeground || activateHandle.HasValue))
+            input.IsOverTabStrip &&
+            input.WindowUnderCursor is { Handle: not 0 } tabTarget)
         {
-            focusPoint = input.Cursor;
-            if (target.RawChildHandle != 0 && target.RawChildHandle != target.Handle)
-            {
-                focusChildHandle = target.RawChildHandle;
-                focusChildClass = target.RawChildClassName;
-            }
+            var shortcut = TabStripPolicy.ResolveShortcut(tabTarget.ClassName, tabTarget.RawChildClassName);
+            var direction = TabStripPolicy.ResolveDirection(input.WheelDelta, settings.InvertTabSwitch);
+
+            return new WheelDecision(
+                SuppressOriginalWheel: true,
+                ActivateWindowHandle: activateHandle,
+                InjectHorizontalDelta: null,
+                VolumeNotches: null,
+                TabSwitch: new TabSwitchCommand(direction, shortcut));
         }
 
         var shiftOnly = input.IsShiftDown && !input.IsCtrlDown && !input.IsAltDown;
@@ -72,6 +73,23 @@ public static class WheelRouter
                 InjectHorizontalDelta: horizontalDelta,
                 VolumeNotches: null,
                 HorizontalStrategy: strategy);
+        }
+
+        PointInt? focusPoint = null;
+        nint? focusChildHandle = null;
+        string? focusChildClass = null;
+
+        if (settings.EnableFocusControlOnWheel &&
+            !input.IsOverTaskbar &&
+            input.WindowUnderCursor is { Handle: not 0, IsVisible: true, IsCloaked: false, IsDisabled: false, HasNoActivateStyle: false } target &&
+            (target.IsForeground || activateHandle.HasValue))
+        {
+            focusPoint = input.Cursor;
+            if (target.RawChildHandle != 0 && target.RawChildHandle != target.Handle)
+            {
+                focusChildHandle = target.RawChildHandle;
+                focusChildClass = target.RawChildClassName;
+            }
         }
 
         if (activateHandle.HasValue || focusPoint.HasValue)

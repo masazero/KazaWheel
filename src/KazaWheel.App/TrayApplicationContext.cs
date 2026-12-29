@@ -15,6 +15,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private volatile KazaWheelSettings _settings = new();
 
     private readonly TaskbarVolumeLocator _volumeLocator;
+    private readonly TabStripLocator _tabStripLocator;
     private readonly MouseHookService _hookService;
     private readonly NotifyIcon _notifyIcon;
     private readonly Icon _activeIcon;
@@ -24,6 +25,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly ToolStripMenuItem _pauseItem;
     private readonly ToolStripMenuItem _activateItem;
     private readonly ToolStripMenuItem _focusControlItem;
+    private readonly ToolStripMenuItem _tabSwitchItem;
     private readonly ToolStripMenuItem _shiftHorizontalItem;
     private readonly ToolStripMenuItem _taskbarVolumeItem;
     private readonly ToolStripMenuItem _step2Item;
@@ -33,11 +35,14 @@ internal sealed class TrayApplicationContext : ApplicationContext
     public TrayApplicationContext()
     {
         _volumeLocator = new TaskbarVolumeLocator();
+        _tabStripLocator = new TabStripLocator();
         _hookService = new MouseHookService(
             new WindowActivator(),
             new HorizontalScrollInjector(),
+            new TabSwitchInjector(),
             new CoreAudioVolumeController(),
             _volumeLocator,
+            _tabStripLocator,
             () => _settings);
 
         _activeIcon = CreateTrayIcon(isPaused: false);
@@ -55,6 +60,12 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _focusControlItem = new ToolStripMenuItem("ホイールで入力欄にもフォーカス", null, (_, _) =>
         {
             _settings = _settings with { EnableFocusControlOnWheel = !_settings.EnableFocusControlOnWheel };
+            SyncMenuChecks();
+        });
+
+        _tabSwitchItem = new ToolStripMenuItem("タブ上でホイールによるタブ切り替え", null, (_, _) =>
+        {
+            _settings = _settings with { EnableTabSwitchOnWheel = !_settings.EnableTabSwitchOnWheel };
             SyncMenuChecks();
         });
 
@@ -107,6 +118,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             new ToolStripSeparator(),
             _activateItem,
             _focusControlItem,
+            _tabSwitchItem,
             _shiftHorizontalItem,
             _taskbarVolumeItem,
             volumeStepMenu,
@@ -120,6 +132,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _notifyIcon.ContextMenuStrip = menu;
 
         SyncMenuChecks();
+        _tabStripLocator.Start();
         _hookService.Start();
     }
 
@@ -141,6 +154,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _pauseItem.Checked = s.IsPaused;
         _activateItem.Checked = s.EnableActivateOnWheel;
         _focusControlItem.Checked = s.EnableFocusControlOnWheel;
+        _tabSwitchItem.Checked = s.EnableTabSwitchOnWheel;
         _shiftHorizontalItem.Checked = s.EnableShiftHorizontalScroll;
         _taskbarVolumeItem.Checked = s.EnableTaskbarVolumeScroll;
 
@@ -198,6 +212,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         _notifyIcon.Visible = false;
         _hookService.Dispose();
+        _tabStripLocator.Dispose();
         _volumeLocator.Dispose();
         _notifyIcon.Dispose();
         _activeIcon.Dispose();

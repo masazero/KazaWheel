@@ -6,6 +6,20 @@ public enum HorizontalScrollStrategy
     ExcelCtrlShiftWheel,
 }
 
+public enum TabSwitchShortcut
+{
+    CtrlPageUpDown,
+    CtrlTab,
+}
+
+public enum TabSwitchDirection
+{
+    Previous,
+    Next,
+}
+
+public sealed record TabSwitchCommand(TabSwitchDirection Direction, TabSwitchShortcut Shortcut);
+
 public readonly record struct PointInt(int X, int Y);
 
 public readonly record struct RectInt(int Left, int Top, int Right, int Bottom)
@@ -41,14 +55,17 @@ public sealed record WheelInput(
     bool IsAltDown,
     bool IsInjected,
     bool IsOverTaskbar,
-    WindowCandidate? WindowUnderCursor);
+    WindowCandidate? WindowUnderCursor,
+    bool IsOverTabStrip = false);
 
 public sealed record KazaWheelSettings(
     bool EnableActivateOnWheel = true,
     bool EnableFocusControlOnWheel = true,
     bool EnableShiftHorizontalScroll = true,
     bool EnableTaskbarVolumeScroll = true,
+    bool EnableTabSwitchOnWheel = true,
     bool InvertHorizontalScroll = false,
+    bool InvertTabSwitch = false,
     float VolumeStepPercent = 4.0f,
     bool UnmuteOnVolumeUp = true,
     bool IsPaused = false);
@@ -61,7 +78,8 @@ public sealed record WheelDecision(
     HorizontalScrollStrategy HorizontalStrategy = HorizontalScrollStrategy.StandardHWheel,
     PointInt? FocusControlAtPoint = null,
     nint? FocusChildWindowHandle = null,
-    string? FocusChildClassName = null)
+    string? FocusChildClassName = null,
+    TabSwitchCommand? TabSwitch = null)
 {
     public static readonly WheelDecision PassThrough = new(false, null, null, null);
 }

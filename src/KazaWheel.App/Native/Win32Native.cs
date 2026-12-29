@@ -9,9 +9,12 @@ internal static class Win32Native
     public const int WM_MOUSEWHEEL = 0x020A;
     public const int WM_MOUSEHWHEEL = 0x020E;
 
+    public const int VK_TAB = 0x09;
     public const int VK_SHIFT = 0x10;
     public const int VK_CONTROL = 0x11;
     public const int VK_MENU = 0x12;
+    public const int VK_PRIOR = 0x21; // PageUp
+    public const int VK_NEXT = 0x22;  // PageDown
     public const int VK_LSHIFT = 0xA0;
     public const int VK_RSHIFT = 0xA1;
     public const int VK_LCONTROL = 0xA2;
@@ -30,13 +33,28 @@ internal static class Win32Native
     public const uint INPUT_KEYBOARD = 1;
     public const uint MOUSEEVENTF_WHEEL = 0x0800;
     public const uint MOUSEEVENTF_HWHEEL = 0x1000;
+    public const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
     public const uint KEYEVENTF_KEYUP = 0x0002;
     public const uint MAPVK_VK_TO_VSC = 0;
+
+    public const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
+    public const uint EVENT_SYSTEM_MOVESIZEEND = 0x000B;
+    public const uint WINEVENT_OUTOFCONTEXT = 0x0000;
+    public const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
 
     // Magic tag written into dwExtraInfo so our own WH_MOUSE_LL hook ignores injected events.
     public static readonly nuint InjectedExtraInfo = 0x4B5A5748; // "KZWH"
 
     public delegate nint LowLevelMouseProc(int nCode, nint wParam, nint lParam);
+
+    public delegate void WinEventDelegate(
+        nint hWinEventHook,
+        uint eventType,
+        nint hwnd,
+        int idObject,
+        int idChild,
+        uint dwEventThread,
+        uint dwmsEventTime);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct POINT
@@ -209,13 +227,43 @@ internal static class Win32Native
     [DllImport("dwmapi.dll")]
     public static extern int DwmGetWindowAttribute(nint hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
 
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetWindowRect(nint hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll")]
+    public static extern nint SetWinEventHook(
+        uint eventMin,
+        uint eventMax,
+        nint hmodWinEventProc,
+        WinEventDelegate lpfnWinEventProc,
+        uint idProcess,
+        uint idThread,
+        uint dwFlags);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool UnhookWinEvent(nint hWinEventHook);
+
     [DllImport("user32.dll", SetLastError = true)]
     public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
 
     public static bool IsKeyDown(int vKey) => (GetAsyncKeyState(vKey) & 0x8000) != 0;
 
-    public static INPUT CreateKeyInput(int virtualKey, bool keyUp) =>
-        new()
+    public static INPUT CreateKeyInput(int virtualKey, bool keyUp, bool extendedKey = false)
+    {
+        uint flags = 0;
+        if (extendedKey)
+        {
+            flags |= KEYEVENTF_EXTENDEDKEY;
+        }
+
+        if (keyUp)
+        {
+            flags |= KEYEVENTF_KEYUP;
+        }
+
+        return new INPUT
         {
             type = INPUT_KEYBOARD,
             u = new INPUTUNION
@@ -224,12 +272,13 @@ internal static class Win32Native
                 {
                     wVk = (ushort)virtualKey,
                     wScan = (ushort)MapVirtualKey((uint)virtualKey, MAPVK_VK_TO_VSC),
-                    dwFlags = keyUp ? KEYEVENTF_KEYUP : 0,
+                    dwFlags = flags,
                     time = 0,
                     dwExtraInfo = InjectedExtraInfo,
                 },
             },
         };
+    }
 
     public static INPUT CreateWheelInput(uint flags, int delta) =>
         new()
