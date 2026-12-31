@@ -20,6 +20,22 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
+      - name: Resolve release version
+        shell: pwsh
+        run: |
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v0.0.0-dev" }
+          $appVer = $tag.TrimStart('v')
+          $numericBase = ($appVer -split '-')[0]
+          $parts = $numericBase.Split('.')
+          $major = if ($parts.Length -ge 1) { $parts[0] } else { "0" }
+          $minor = if ($parts.Length -ge 2) { $parts[1] } else { "0" }
+          $patch = if ($parts.Length -ge 3) { $parts[2] } else { "0" }
+          $numericVer = "$major.$minor.$patch.0"
+          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "APP_VERSION=$appVer" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "NUMERIC_VERSION=$numericVer" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Write-Host "Resolved RELEASE_TAG=$tag APP_VERSION=$appVer NUMERIC_VERSION=$numericVer"
+
       - name: Run unit tests
         run: dotnet test tests/KazaWheel.Core.Tests/KazaWheel.Core.Tests.csproj -c Release
 
@@ -27,6 +43,9 @@ jobs:
         run: >
           dotnet publish src/KazaWheel.App/KazaWheel.App.csproj
           -c Release -r win-x64
+          -p:Version=${{ env.APP_VERSION }}
+          -p:AssemblyVersion=${{ env.NUMERIC_VERSION }}
+          -p:FileVersion=${{ env.NUMERIC_VERSION }}
           -p:SelfContained=false
           -p:PublishSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=false
@@ -36,6 +55,9 @@ jobs:
         run: >
           dotnet publish src/KazaWheel.App/KazaWheel.App.csproj
           -c Release -r win-x64
+          -p:Version=${{ env.APP_VERSION }}
+          -p:AssemblyVersion=${{ env.NUMERIC_VERSION }}
+          -p:FileVersion=${{ env.NUMERIC_VERSION }}
           -p:SelfContained=true
           -p:PublishSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=true
@@ -44,7 +66,7 @@ jobs:
       - name: Package portable ZIPs
         shell: pwsh
         run: |
-          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "dev" }
+          $tag = $env:RELEASE_TAG
           New-Item -ItemType Directory -Force -Path out/lightweight, out/standalone, out/release | Out-Null
 
           Copy-Item dist-lightweight/KazaWheel.exe, scripts/register-autostart.ps1, README.md out/lightweight/
@@ -64,13 +86,11 @@ jobs:
       - name: Build Windows Installer (Inno Setup 6)
         shell: pwsh
         run: |
-          $rawTag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "0.0.0-dev" }
-          $ver = $rawTag.TrimStart('v')
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             throw "Inno Setup 6 ISCC.exe not found at $iscc"
           }
-          & $iscc "/DAppVersion=$ver" "/DSourceDir=..\dist-standalone" "/DOutputDir=..\out\release" "installer\KazaWheel.iss"
+          & $iscc "/DAppVersion=$($env:APP_VERSION)" "/DSourceDir=..\dist-standalone" "/DOutputDir=..\out\release" "installer\KazaWheel.iss"
           if ($LASTEXITCODE -ne 0) {
             throw "ISCC failed with exit code $LASTEXITCODE"
           }

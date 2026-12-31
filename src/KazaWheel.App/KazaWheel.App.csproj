@@ -13,6 +13,12 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>KazaWheel</AssemblyName>
     <RootNamespace>KazaWheel.App</RootNamespace>
+    <Product>KazaWheel</Product>
+    <Company>KazaWheel</Company>
+    <AssemblyTitle>KazaWheel</AssemblyTitle>
+    <Description>Lightweight Windows 11 mouse wheel utility</Description>
+    <Version>0.3.3</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
     <PublishSingleFile Condition="'$(Configuration)' == 'Release'">true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract Condition="'$(Configuration)' == 'Release'">true</IncludeNativeLibrariesForSelfExtract>

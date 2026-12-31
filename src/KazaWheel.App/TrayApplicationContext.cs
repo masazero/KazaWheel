@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Reflection;
 using System.Windows.Forms;
 using KazaWheel.App.Native;
 using KazaWheel.Core;
@@ -7,13 +9,15 @@ using KazaWheel.Core;
 namespace KazaWheel.App;
 
 /// <summary>
-/// System tray resident ApplicationContext providing quick toggles, volume step selection,
-/// pause/resume, and manual taskbar volume-icon rescan.
+/// System tray resident ApplicationContext providing version display, GitHub update check,
+/// quick toggles, volume step selection, pause/resume, and manual taskbar volume-icon rescan.
 /// </summary>
 internal sealed class TrayApplicationContext : ApplicationContext
 {
     private volatile KazaWheelSettings _settings = new();
 
+    private readonly string _displayVersion;
+    private readonly UpdateChecker _updateChecker = new();
     private readonly TaskbarVolumeLocator _volumeLocator;
     private readonly TabStripLocator _tabStripLocator;
     private readonly MouseHookService _hookService;
@@ -21,6 +25,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly Icon _activeIcon;
     private readonly Icon _pausedIcon;
 
+    private readonly ToolStripMenuItem _versionItem;
     private readonly ToolStripMenuItem _statusItem;
     private readonly ToolStripMenuItem _pauseItem;
     private readonly ToolStripMenuItem _activateItem;
@@ -31,9 +36,12 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly ToolStripMenuItem _step2Item;
     private readonly ToolStripMenuItem _step4Item;
     private readonly ToolStripMenuItem _step5Item;
+    private readonly ToolStripMenuItem _checkUpdateItem;
+    private bool _checkingUpdate;
 
     public TrayApplicationContext()
     {
+        _displayVersion = ResolveDisplayVersion();
         _volumeLocator = new TaskbarVolumeLocator();
         _tabStripLocator = new TabStripLocator();
         _hookService = new MouseHookService(
@@ -48,6 +56,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _activeIcon = CreateTrayIcon(isPaused: false);
         _pausedIcon = CreateTrayIcon(isPaused: true);
 
+        _versionItem = new ToolStripMenuItem($"KazaWheel {_displayVersion}") { Enabled = false };
         _statusItem = new ToolStripMenuItem("状態: 動作中") { Enabled = false };
         _pauseItem = new ToolStripMenuItem("一時停止", null, (_, _) => TogglePause()) { CheckOnClick = false };
 
@@ -91,7 +100,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _notifyIcon = new NotifyIcon
         {
             Icon = _activeIcon,
-            Text = "KazaWheel（動作中）",
+            Text = BuildTooltipText(isPaused: false),
             Visible = true,
         };
         _notifyIcon.MouseClick += (_, e) =>
@@ -108,12 +117,15 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _notifyIcon.ShowBalloonTip(1500, "KazaWheel", "タスクバーの音量アイコン位置を再検出しました。", ToolTipIcon.Info);
         });
 
+        _checkUpdateItem = new ToolStripMenuItem("更新を確認...", null, async (_, _) => await CheckForUpdatesAsync());
+
         var exitItem = new ToolStripMenuItem("終了", null, (_, _) => ExitThread());
 
         var menu = new ContextMenuStrip();
         menu.Opening += (_, _) => UpdateStatusLabel();
         menu.Items.AddRange(
         [
+            _versionItem,
             _statusItem,
             new ToolStripSeparator(),
             _activateItem,
@@ -124,6 +136,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             volumeStepMenu,
             new ToolStripSeparator(),
             rescanItem,
+            _checkUpdateItem,
             _pauseItem,
             new ToolStripSeparator(),
             exitItem,
@@ -134,6 +147,90 @@ internal sealed class TrayApplicationContext : ApplicationContext
         SyncMenuChecks();
         _tabStripLocator.Start();
         _hookService.Start();
+    }
+
+    private async Task CheckForUpdatesAsync()
+    {
+        if (_checkingUpdate)
+        {
+            return;
+        }
+
+        _checkingUpdate = true;
+        _checkUpdateItem.Enabled = false;
+        _checkUpdateItem.Text = "更新を確認中...";
+
+        try
+        {
+            var result = await _updateChecker.CheckLatestAsync(_displayVersion);
+            if (result.IsUpdateAvailable)
+            {
+                var answer = MessageBox.Show(
+                    $"新しいバージョン {result.LatestVersion} が公開されています（現在: {result.CurrentVersion}）。\n\nGitHub のダウンロードページを開きますか？",
+                    "KazaWheel - 更新があります",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Information);
+
+                if (answer == DialogResult.Yes)
+                {
+                    OpenUrlInBrowser(result.ReleaseUrl);
+                }
+            }
+            else
+            {
+                MessageBox.Show(
+                    $"最新のバージョン（{result.CurrentVersion}）を使用しています。",
+                    "KazaWheel - 更新の確認",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+            }
+        }
+        catch
+        {
+            var answer = MessageBox.Show(
+                "最新バージョンの確認に失敗しました（ネットワーク接続または GitHub API 制限を確認してください）。\n\nGitHub の Releases ページをブラウザで開きますか？",
+                "KazaWheel - 更新の確認",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning);
+
+            if (answer == DialogResult.Yes)
+            {
+                OpenUrlInBrowser(AppVersionPolicy.DefaultReleasesUrl);
+            }
+        }
+        finally
+        {
+            _checkUpdateItem.Text = "更新を確認...";
+            _checkUpdateItem.Enabled = true;
+            _checkingUpdate = false;
+        }
+    }
+
+    private static void OpenUrlInBrowser(string url)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch
+        {
+            // Ignore shell open failures.
+        }
+    }
+
+    private static string ResolveDisplayVersion()
+    {
+        var assembly = typeof(TrayApplicationContext).Assembly;
+        var infoAttr = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>();
+        return AppVersionPolicy.FormatDisplayVersion(infoAttr?.InformationalVersion, assembly.GetName().Version);
+    }
+
+    private string BuildTooltipText(bool isPaused)
+    {
+        var state = isPaused ? "一時停止中" : "動作中";
+        var text = $"KazaWheel {_displayVersion}（{state}）";
+        // NotifyIcon.Text is limited to 63 characters on Windows.
+        return text.Length <= 63 ? text : text[..63];
     }
 
     private void TogglePause()
@@ -163,7 +260,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _step5Item.Checked = Math.Abs(s.VolumeStepPercent - 5.0f) < 0.1f;
 
         _notifyIcon.Icon = s.IsPaused ? _pausedIcon : _activeIcon;
-        _notifyIcon.Text = s.IsPaused ? "KazaWheel（一時停止中）" : "KazaWheel（動作中）";
+        _notifyIcon.Text = BuildTooltipText(s.IsPaused);
         UpdateStatusLabel();
     }
 
