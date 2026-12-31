@@ -56,7 +56,8 @@ public sealed record WheelInput(
     bool IsInjected,
     bool IsOverTaskbar,
     WindowCandidate? WindowUnderCursor,
-    bool IsOverTabStrip = false);
+    bool IsOverTabStrip = false,
+    string? ProcessName = null);
 
 public sealed record KazaWheelSettings(
     bool EnableActivateOnWheel = true,
@@ -64,11 +65,18 @@ public sealed record KazaWheelSettings(
     bool EnableShiftHorizontalScroll = true,
     bool EnableTaskbarVolumeScroll = true,
     bool EnableTabSwitchOnWheel = true,
+    bool EnableTaskbarMiddleClickMute = true,
+    bool EnableVolumeOsd = true,
+    bool EnableTitleBarShiftClickTopMost = true,
     bool InvertHorizontalScroll = false,
     bool InvertTabSwitch = false,
     float VolumeStepPercent = 4.0f,
     bool UnmuteOnVolumeUp = true,
-    bool IsPaused = false);
+    bool IsPaused = false,
+    IReadOnlyList<string>? ExcludedProcesses = null)
+{
+    public IReadOnlyList<string> ExcludedProcesses { get; init; } = ExcludedProcesses ?? Array.Empty<string>();
+}
 
 public sealed record WheelDecision(
     bool SuppressOriginalWheel,
@@ -82,4 +90,12 @@ public sealed record WheelDecision(
     TabSwitchCommand? TabSwitch = null)
 {
     public static readonly WheelDecision PassThrough = new(false, null, null, null);
+}
+
+public sealed record MouseButtonDecision(
+    bool SuppressClick,
+    bool ToggleMasterMute = false,
+    nint? ToggleTopMostWindowHandle = null)
+{
+    public static readonly MouseButtonDecision PassThrough = new(false);
 }

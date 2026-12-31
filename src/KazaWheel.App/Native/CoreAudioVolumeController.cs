@@ -3,9 +3,11 @@ using KazaWheel.Core;
 
 namespace KazaWheel.App.Native;
 
+internal readonly record struct AudioStatus(int VolumePercent, bool IsMuted);
+
 /// <summary>
-/// Adjusts the default Windows audio output endpoint volume directly via Windows Core Audio COM APIs.
-/// Re-acquires the default endpoint per adjustment so switching between speakers/headphones works seamlessly.
+/// Adjusts and mutes the default Windows audio output endpoint directly via Windows Core Audio COM APIs.
+/// Re-acquires the default endpoint per action so switching between speakers/headphones works seamlessly.
 /// </summary>
 internal sealed class CoreAudioVolumeController
 {
@@ -16,47 +18,18 @@ internal sealed class CoreAudioVolumeController
     private static readonly Guid ClsidMMDeviceEnumerator = new("BCDE0395-E52F-467C-8E3D-C4579291692E");
     private static readonly Guid IidAudioEndpointVolume = new("5CDF2C82-841E-4546-9722-0CF74078229A");
 
-    public void AdjustMasterVolume(float notches, float stepPercent, bool unmuteOnVolumeUp)
+    public AudioStatus? AdjustMasterVolume(float notches, float stepPercent, bool unmuteOnVolumeUp)
     {
         if (Math.Abs(notches) < 0.001f)
         {
-            return;
+            return null;
         }
 
-        IMMDeviceEnumerator? enumerator = null;
-        IMMDevice? device = null;
-        IAudioEndpointVolume? endpointVolume = null;
-
-        try
+        return WithEndpointVolume(endpointVolume =>
         {
-            var enumeratorType = Type.GetTypeFromCLSID(ClsidMMDeviceEnumerator);
-            if (enumeratorType is null)
-            {
-                return;
-            }
-
-            enumerator = (IMMDeviceEnumerator?)Activator.CreateInstance(enumeratorType);
-            if (enumerator is null)
-            {
-                return;
-            }
-
-            if (enumerator.GetDefaultAudioEndpoint(ERender, EMultimedia, out device) != 0 || device is null)
-            {
-                return;
-            }
-
-            var iid = IidAudioEndpointVolume;
-            if (device.Activate(ref iid, ClsCtxAll, 0, out var rawVolume) != 0 || rawVolume is not IAudioEndpointVolume volume)
-            {
-                return;
-            }
-
-            endpointVolume = volume;
-
             if (endpointVolume.GetMasterVolumeLevelScalar(out var currentVolume) != 0)
             {
-                return;
+                return (AudioStatus?)null;
             }
 
             endpointVolume.GetMute(out var isMuted);
@@ -68,16 +41,83 @@ internal sealed class CoreAudioVolumeController
                 unmuteOnVolumeUp);
 
             var eventContext = Guid.Empty;
+            var resultingMuted = isMuted;
             if (shouldUnmute)
             {
                 endpointVolume.SetMute(false, ref eventContext);
+                resultingMuted = false;
             }
 
             endpointVolume.SetMasterVolumeLevelScalar(newVolume, ref eventContext);
+            var percent = Math.Clamp((int)Math.Round(newVolume * 100f), 0, 100);
+            return new AudioStatus(percent, resultingMuted);
+        });
+    }
+
+    public AudioStatus? ToggleMute()
+    {
+        return WithEndpointVolume(endpointVolume =>
+        {
+            if (endpointVolume.GetMasterVolumeLevelScalar(out var currentVolume) != 0)
+            {
+                return (AudioStatus?)null;
+            }
+
+            if (endpointVolume.GetMute(out var isMuted) != 0)
+            {
+                return (AudioStatus?)null;
+            }
+
+            var newMuted = !isMuted;
+            var eventContext = Guid.Empty;
+            if (endpointVolume.SetMute(newMuted, ref eventContext) != 0)
+            {
+                return (AudioStatus?)null;
+            }
+
+            var percent = Math.Clamp((int)Math.Round(currentVolume * 100f), 0, 100);
+            return new AudioStatus(percent, newMuted);
+        });
+    }
+
+    private static T? WithEndpointVolume<T>(Func<IAudioEndpointVolume, T?> action) where T : struct
+    {
+        IMMDeviceEnumerator? enumerator = null;
+        IMMDevice? device = null;
+        IAudioEndpointVolume? endpointVolume = null;
+
+        try
+        {
+            var enumeratorType = Type.GetTypeFromCLSID(ClsidMMDeviceEnumerator);
+            if (enumeratorType is null)
+            {
+                return null;
+            }
+
+            enumerator = (IMMDeviceEnumerator?)Activator.CreateInstance(enumeratorType);
+            if (enumerator is null)
+            {
+                return null;
+            }
+
+            if (enumerator.GetDefaultAudioEndpoint(ERender, EMultimedia, out device) != 0 || device is null)
+            {
+                return null;
+            }
+
+            var iid = IidAudioEndpointVolume;
+            if (device.Activate(ref iid, ClsCtxAll, 0, out var rawVolume) != 0 || rawVolume is not IAudioEndpointVolume volume)
+            {
+                return null;
+            }
+
+            endpointVolume = volume;
+            return action(endpointVolume);
         }
         catch (COMException)
         {
             // Audio service restarting or no active audio device; ignore gracefully.
+            return null;
         }
         finally
         {

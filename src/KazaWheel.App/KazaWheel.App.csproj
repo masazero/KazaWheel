@@ -17,7 +17,7 @@
     <Company>KazaWheel</Company>
     <AssemblyTitle>KazaWheel</AssemblyTitle>
     <Description>Lightweight Windows 11 mouse wheel utility</Description>
-    <Version>0.3.3</Version>
+    <Version>0.4.0</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
     <PublishSingleFile Condition="'$(Configuration)' == 'Release'">true</PublishSingleFile>

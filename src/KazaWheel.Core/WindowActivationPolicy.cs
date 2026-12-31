@@ -27,6 +27,9 @@ public static class WindowActivationPolicy
         "ForegroundStaging",
     };
 
+    public static bool IsExcludedRootClass(string? className) =>
+        !string.IsNullOrWhiteSpace(className) && ExcludedRootClassNames.Contains(className);
+
     public static bool ShouldActivate(WindowCandidate? candidate)
     {
         if (candidate is null || candidate.Handle == 0)
@@ -43,11 +46,6 @@ public static class WindowActivationPolicy
             return false;
         }
 
-        if (string.IsNullOrWhiteSpace(candidate.ClassName))
-        {
-            return true;
-        }
-
-        return !ExcludedRootClassNames.Contains(candidate.ClassName);
+        return !IsExcludedRootClass(candidate.ClassName);
     }
 }

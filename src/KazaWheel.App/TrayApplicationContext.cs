@@ -10,17 +10,22 @@ namespace KazaWheel.App;
 
 /// <summary>
 /// System tray resident ApplicationContext providing version display, GitHub update check,
-/// quick toggles, volume step selection, pause/resume, and manual taskbar volume-icon rescan.
+/// persistent settings (JSON + GUI), non-activating mini OSD, quick toggles, pause/resume,
+/// and manual taskbar volume-icon rescan.
 /// </summary>
 internal sealed class TrayApplicationContext : ApplicationContext
 {
-    private volatile KazaWheelSettings _settings = new();
+    private volatile KazaWheelSettings _settings;
 
     private readonly string _displayVersion;
+    private readonly SettingsStore _settingsStore = new();
     private readonly UpdateChecker _updateChecker = new();
+    private readonly ProcessNameCache _processNameCache = new();
     private readonly TaskbarVolumeLocator _volumeLocator;
     private readonly TabStripLocator _tabStripLocator;
     private readonly MouseHookService _hookService;
+    private readonly Control _uiMarshalControl;
+    private readonly MiniOsdForm _osdForm;
     private readonly NotifyIcon _notifyIcon;
     private readonly Icon _activeIcon;
     private readonly Icon _pausedIcon;
@@ -33,15 +38,28 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly ToolStripMenuItem _tabSwitchItem;
     private readonly ToolStripMenuItem _shiftHorizontalItem;
     private readonly ToolStripMenuItem _taskbarVolumeItem;
+    private readonly ToolStripMenuItem _taskbarMiddleMuteItem;
+    private readonly ToolStripMenuItem _titleBarTopMostItem;
+    private readonly ToolStripMenuItem _volumeOsdItem;
     private readonly ToolStripMenuItem _step2Item;
     private readonly ToolStripMenuItem _step4Item;
     private readonly ToolStripMenuItem _step5Item;
+    private readonly ToolStripMenuItem _step10Item;
     private readonly ToolStripMenuItem _checkUpdateItem;
+
+    private SettingsForm? _openSettingsForm;
     private bool _checkingUpdate;
 
     public TrayApplicationContext()
     {
         _displayVersion = ResolveDisplayVersion();
+        _settings = _settingsStore.Load();
+
+        // Hidden control anchored on the UI thread for lock-free BeginInvoke marshaling from worker threads.
+        _uiMarshalControl = new Control();
+        _ = _uiMarshalControl.Handle;
+        _osdForm = new MiniOsdForm();
+
         _volumeLocator = new TaskbarVolumeLocator();
         _tabStripLocator = new TabStripLocator();
         _hookService = new MouseHookService(
@@ -51,51 +69,56 @@ internal sealed class TrayApplicationContext : ApplicationContext
             new CoreAudioVolumeController(),
             _volumeLocator,
             _tabStripLocator,
-            () => _settings);
+            _processNameCache,
+            new TopMostToggler(),
+            () => _settings,
+            OnAudioChangedFromWorker,
+            OnTopMostToggledFromWorker);
 
         _activeIcon = CreateTrayIcon(isPaused: false);
         _pausedIcon = CreateTrayIcon(isPaused: true);
 
         _versionItem = new ToolStripMenuItem($"KazaWheel {_displayVersion}") { Enabled = false };
         _statusItem = new ToolStripMenuItem("状態: 動作中") { Enabled = false };
+
+        var settingsItem = new ToolStripMenuItem("設定...", null, (_, _) => OpenSettingsDialog())
+        {
+            Font = new Font(SystemFonts.MenuFont ?? Control.DefaultFont, FontStyle.Bold),
+        };
+
         _pauseItem = new ToolStripMenuItem("一時停止", null, (_, _) => TogglePause()) { CheckOnClick = false };
 
         _activateItem = new ToolStripMenuItem("ホイールでカーソル直下をアクティブ化", null, (_, _) =>
-        {
-            _settings = _settings with { EnableActivateOnWheel = !_settings.EnableActivateOnWheel };
-            SyncMenuChecks();
-        });
+            ApplySettings(_settings with { EnableActivateOnWheel = !_settings.EnableActivateOnWheel }));
 
         _focusControlItem = new ToolStripMenuItem("ホイールで入力欄にもフォーカス", null, (_, _) =>
-        {
-            _settings = _settings with { EnableFocusControlOnWheel = !_settings.EnableFocusControlOnWheel };
-            SyncMenuChecks();
-        });
+            ApplySettings(_settings with { EnableFocusControlOnWheel = !_settings.EnableFocusControlOnWheel }));
 
         _tabSwitchItem = new ToolStripMenuItem("タブ上でホイールによるタブ切り替え", null, (_, _) =>
-        {
-            _settings = _settings with { EnableTabSwitchOnWheel = !_settings.EnableTabSwitchOnWheel };
-            SyncMenuChecks();
-        });
+            ApplySettings(_settings with { EnableTabSwitchOnWheel = !_settings.EnableTabSwitchOnWheel }));
 
         _shiftHorizontalItem = new ToolStripMenuItem("Shift + ホイールで横スクロール", null, (_, _) =>
-        {
-            _settings = _settings with { EnableShiftHorizontalScroll = !_settings.EnableShiftHorizontalScroll };
-            SyncMenuChecks();
-        });
+            ApplySettings(_settings with { EnableShiftHorizontalScroll = !_settings.EnableShiftHorizontalScroll }));
 
         _taskbarVolumeItem = new ToolStripMenuItem("スピーカーアイコン上で音量調整", null, (_, _) =>
-        {
-            _settings = _settings with { EnableTaskbarVolumeScroll = !_settings.EnableTaskbarVolumeScroll };
-            SyncMenuChecks();
-        });
+            ApplySettings(_settings with { EnableTaskbarVolumeScroll = !_settings.EnableTaskbarVolumeScroll }));
+
+        _taskbarMiddleMuteItem = new ToolStripMenuItem("スピーカー上で中クリックミュート", null, (_, _) =>
+            ApplySettings(_settings with { EnableTaskbarMiddleClickMute = !_settings.EnableTaskbarMiddleClickMute }));
+
+        _titleBarTopMostItem = new ToolStripMenuItem("タイトルバー Shift+左クリックで最前面", null, (_, _) =>
+            ApplySettings(_settings with { EnableTitleBarShiftClickTopMost = !_settings.EnableTitleBarShiftClickTopMost }));
+
+        _volumeOsdItem = new ToolStripMenuItem("音量・最前面ミニ OSD を表示", null, (_, _) =>
+            ApplySettings(_settings with { EnableVolumeOsd = !_settings.EnableVolumeOsd }));
 
         _step2Item = new ToolStripMenuItem("2%", null, (_, _) => SetVolumeStep(2.0f));
         _step4Item = new ToolStripMenuItem("4%（標準）", null, (_, _) => SetVolumeStep(4.0f));
         _step5Item = new ToolStripMenuItem("5%", null, (_, _) => SetVolumeStep(5.0f));
+        _step10Item = new ToolStripMenuItem("10%", null, (_, _) => SetVolumeStep(10.0f));
 
         var volumeStepMenu = new ToolStripMenuItem("音量ステップ幅");
-        volumeStepMenu.DropDownItems.AddRange([_step2Item, _step4Item, _step5Item]);
+        volumeStepMenu.DropDownItems.AddRange([_step2Item, _step4Item, _step5Item, _step10Item]);
 
         _notifyIcon = new NotifyIcon
         {
@@ -128,11 +151,16 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _versionItem,
             _statusItem,
             new ToolStripSeparator(),
+            settingsItem,
+            new ToolStripSeparator(),
             _activateItem,
             _focusControlItem,
             _tabSwitchItem,
             _shiftHorizontalItem,
             _taskbarVolumeItem,
+            _taskbarMiddleMuteItem,
+            _titleBarTopMostItem,
+            _volumeOsdItem,
             volumeStepMenu,
             new ToolStripSeparator(),
             rescanItem,
@@ -147,6 +175,92 @@ internal sealed class TrayApplicationContext : ApplicationContext
         SyncMenuChecks();
         _tabStripLocator.Start();
         _hookService.Start();
+    }
+
+    private void OnAudioChangedFromWorker(AudioStatus status)
+    {
+        if (!_settings.EnableVolumeOsd)
+        {
+            return;
+        }
+
+        MarshalToUi(() =>
+        {
+            if (_settings.EnableVolumeOsd && !_osdForm.IsDisposed)
+            {
+                _osdForm.ShowVolume(status.VolumePercent, status.IsMuted);
+            }
+        });
+    }
+
+    private void OnTopMostToggledFromWorker(TopMostToggleResult result)
+    {
+        if (!_settings.EnableVolumeOsd)
+        {
+            return;
+        }
+
+        MarshalToUi(() =>
+        {
+            if (_settings.EnableVolumeOsd && !_osdForm.IsDisposed)
+            {
+                _osdForm.ShowTopMost(result.IsTopMost, result.WindowTitle);
+            }
+        });
+    }
+
+    private void MarshalToUi(Action action)
+    {
+        if (_uiMarshalControl.IsDisposed || !_uiMarshalControl.IsHandleCreated)
+        {
+            return;
+        }
+
+        try
+        {
+            _uiMarshalControl.BeginInvoke(action);
+        }
+        catch (ObjectDisposedException)
+        {
+            // Shutting down.
+        }
+        catch (InvalidOperationException)
+        {
+            // Handle unavailable during shutdown.
+        }
+    }
+
+    private void OpenSettingsDialog()
+    {
+        if (_openSettingsForm is { IsDisposed: false })
+        {
+            _openSettingsForm.Activate();
+            return;
+        }
+
+        using var form = new SettingsForm(_settings, _processNameCache, _activeIcon);
+        _openSettingsForm = form;
+        try
+        {
+            if (form.ShowDialog() == DialogResult.OK)
+            {
+                ApplySettings(form.ResultSettings);
+            }
+        }
+        finally
+        {
+            _openSettingsForm = null;
+        }
+    }
+
+    private void ApplySettings(KazaWheelSettings nextSettings, bool persist = true)
+    {
+        _settings = nextSettings;
+        SyncMenuChecks();
+        if (persist)
+        {
+            _settingsStore.Save(nextSettings);
+        }
     }
 
     private async Task CheckForUpdatesAsync()
@@ -235,14 +349,12 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private void TogglePause()
     {
-        _settings = _settings with { IsPaused = !_settings.IsPaused };
-        SyncMenuChecks();
+        ApplySettings(_settings with { IsPaused = !_settings.IsPaused }, persist: false);
     }
 
     private void SetVolumeStep(float stepPercent)
     {
-        _settings = _settings with { VolumeStepPercent = stepPercent };
-        SyncMenuChecks();
+        ApplySettings(_settings with { VolumeStepPercent = stepPercent });
     }
 
     private void SyncMenuChecks()
@@ -254,10 +366,14 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _tabSwitchItem.Checked = s.EnableTabSwitchOnWheel;
         _shiftHorizontalItem.Checked = s.EnableShiftHorizontalScroll;
         _taskbarVolumeItem.Checked = s.EnableTaskbarVolumeScroll;
+        _taskbarMiddleMuteItem.Checked = s.EnableTaskbarMiddleClickMute;
+        _titleBarTopMostItem.Checked = s.EnableTitleBarShiftClickTopMost;
+        _volumeOsdItem.Checked = s.EnableVolumeOsd;
 
         _step2Item.Checked = Math.Abs(s.VolumeStepPercent - 2.0f) < 0.1f;
         _step4Item.Checked = Math.Abs(s.VolumeStepPercent - 4.0f) < 0.1f;
         _step5Item.Checked = Math.Abs(s.VolumeStepPercent - 5.0f) < 0.1f;
+        _step10Item.Checked = Math.Abs(s.VolumeStepPercent - 10.0f) < 0.1f;
 
         _notifyIcon.Icon = s.IsPaused ? _pausedIcon : _activeIcon;
         _notifyIcon.Text = BuildTooltipText(s.IsPaused);
@@ -267,7 +383,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private void UpdateStatusLabel()
     {
         var state = _settings.IsPaused ? "一時停止中" : "動作中";
-        _statusItem.Text = $"状態: {state} / 音量アイコン: {_volumeLocator.GetStatusSummary()}";
+        var excludedSuffix = _settings.ExcludedProcesses.Count > 0
+            ? $" / 除外: {_settings.ExcludedProcesses.Count}件"
+            : string.Empty;
+        _statusItem.Text = $"状態: {state} / 音量アイコン: {_volumeLocator.GetStatusSummary()}{excludedSuffix}";
     }
 
     private static Icon CreateTrayIcon(bool isPaused)
@@ -317,6 +436,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _hookService.Dispose();
         _tabStripLocator.Dispose();
         _volumeLocator.Dispose();
+        _osdForm.Dispose();
+        _uiMarshalControl.Dispose();
         _notifyIcon.Dispose();
         _activeIcon.Dispose();
         _pausedIcon.Dispose();

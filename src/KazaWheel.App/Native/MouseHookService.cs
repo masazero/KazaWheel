@@ -8,18 +8,25 @@ namespace KazaWheel.App.Native;
 
 /// <summary>
 /// Installs a global WH_MOUSE_LL hook and delegates all side effects (window activation,
-/// input control focus, tab switching, horizontal scroll injection, Core Audio volume changes)
-/// to a background worker thread so the hook callback always completes in sub-millisecond time.
+/// input control focus, tab switching, horizontal scroll injection, Core Audio volume/mute,
+/// Always-on-Top toggling) to a background worker thread so the hook callback always completes
+/// in sub-millisecond time.
 /// </summary>
 internal sealed class MouseHookService : IDisposable
 {
+    private const uint HitTestTimeoutMs = 50;
+
     private readonly WindowActivator _windowActivator;
     private readonly HorizontalScrollInjector _horizontalScrollInjector;
     private readonly TabSwitchInjector _tabSwitchInjector;
     private readonly CoreAudioVolumeController _volumeController;
     private readonly TaskbarVolumeLocator _volumeLocator;
     private readonly TabStripLocator _tabStripLocator;
+    private readonly ProcessNameCache _processNameCache;
+    private readonly TopMostToggler _topMostToggler;
     private readonly Func<KazaWheelSettings> _settingsProvider;
+    private readonly Action<AudioStatus>? _onAudioChanged;
+    private readonly Action<TopMostToggleResult>? _onTopMostToggled;
 
     // Keep delegate rooted for the lifetime of the hook to prevent GC collection.
     private readonly Win32Native.LowLevelMouseProc _hookProc;
@@ -27,6 +34,8 @@ internal sealed class MouseHookService : IDisposable
     private readonly Thread _workerThread;
 
     private nint _hookHandle;
+    private bool _suppressNextMButtonUp;
+    private bool _suppressNextLButtonUp;
     private bool _disposed;
 
     public MouseHookService(
@@ -36,7 +45,11 @@ internal sealed class MouseHookService : IDisposable
         CoreAudioVolumeController volumeController,
         TaskbarVolumeLocator volumeLocator,
         TabStripLocator tabStripLocator,
-        Func<KazaWheelSettings> settingsProvider)
+        ProcessNameCache processNameCache,
+        TopMostToggler topMostToggler,
+        Func<KazaWheelSettings> settingsProvider,
+        Action<AudioStatus>? onAudioChanged = null,
+        Action<TopMostToggleResult>? onTopMostToggled = null)
     {
         _windowActivator = windowActivator;
         _horizontalScrollInjector = horizontalScrollInjector;
@@ -44,7 +57,11 @@ internal sealed class MouseHookService : IDisposable
         _volumeController = volumeController;
         _volumeLocator = volumeLocator;
         _tabStripLocator = tabStripLocator;
+        _processNameCache = processNameCache;
+        _topMostToggler = topMostToggler;
         _settingsProvider = settingsProvider;
+        _onAudioChanged = onAudioChanged;
+        _onTopMostToggled = onTopMostToggled;
 
         _hookProc = HookCallback;
         _workerThread = new Thread(WorkerLoop)
@@ -77,53 +94,43 @@ internal sealed class MouseHookService : IDisposable
 
     private nint HookCallback(int nCode, nint wParam, nint lParam)
     {
-        if (nCode >= 0 && wParam == Win32Native.WM_MOUSEWHEEL)
+        if (nCode >= 0)
         {
-            var hookStruct = Marshal.PtrToStructure<Win32Native.MSLLHOOKSTRUCT>(lParam);
-            var isInjected = hookStruct.dwExtraInfo == Win32Native.InjectedExtraInfo;
-
-            if (!isInjected)
+            if (wParam == Win32Native.WM_MOUSEWHEEL)
             {
-                var settings = _settingsProvider();
-                if (!settings.IsPaused)
+                if (HandleMouseWheel(lParam))
                 {
-                    var cursor = new PointInt(hookStruct.pt.X, hookStruct.pt.Y);
-                    var wheelDelta = unchecked((short)((hookStruct.mouseData >> 16) & 0xFFFF));
-
-                    var (isOverTaskbar, candidate) = _windowActivator.InspectWindowUnderCursor(cursor);
-                    if (isOverTaskbar)
-                    {
-                        _volumeLocator.RequestRefreshIfStale(TimeSpan.FromSeconds(3));
-                    }
-
-                    var isOverTabStrip = false;
-                    if (settings.EnableTabSwitchOnWheel && !isOverTaskbar && candidate is { Handle: not 0 })
-                    {
-                        isOverTabStrip = _tabStripLocator.IsPointOverTabStrip(
-                            candidate.Handle,
-                            candidate.ClassName,
-                            candidate.RawChildClassName,
-                            cursor);
-                    }
-
-                    var input = new WheelInput(
-                        Cursor: cursor,
-                        WheelDelta: wheelDelta,
-                        IsShiftDown: Win32Native.IsKeyDown(Win32Native.VK_SHIFT),
-                        IsCtrlDown: Win32Native.IsKeyDown(Win32Native.VK_CONTROL),
-                        IsAltDown: Win32Native.IsKeyDown(Win32Native.VK_MENU),
-                        IsInjected: false,
-                        IsOverTaskbar: isOverTaskbar,
-                        WindowUnderCursor: candidate,
-                        IsOverTabStrip: isOverTabStrip);
-
-                    var decision = WheelRouter.Route(input, settings, _volumeLocator.GetCachedVolumeHitRect());
-                    DispatchDecision(decision, settings);
-
-                    if (decision.SuppressOriginalWheel)
-                    {
-                        return 1;
-                    }
+                    return 1;
+                }
+            }
+            else if (wParam == Win32Native.WM_MBUTTONUP)
+            {
+                if (_suppressNextMButtonUp)
+                {
+                    _suppressNextMButtonUp = false;
+                    return 1;
+                }
+            }
+            else if (wParam == Win32Native.WM_MBUTTONDOWN)
+            {
+                if (HandleMiddleButtonDown(lParam))
+                {
+                    return 1;
+                }
+            }
+            else if (wParam == Win32Native.WM_LBUTTONUP)
+            {
+                if (_suppressNextLButtonUp)
+                {
+                    _suppressNextLButtonUp = false;
+                    return 1;
+                }
+            }
+            else if (wParam == Win32Native.WM_LBUTTONDOWN)
+            {
+                if (HandleLeftButtonDown(lParam))
+                {
+                    return 1;
                 }
             }
         }
@@ -131,14 +138,218 @@ internal sealed class MouseHookService : IDisposable
         return Win32Native.CallNextHookEx(_hookHandle, nCode, wParam, lParam);
     }
 
-    private void DispatchDecision(WheelDecision decision, KazaWheelSettings settings)
+    private bool HandleMouseWheel(nint lParam)
+    {
+        var hookStruct = Marshal.PtrToStructure<Win32Native.MSLLHOOKSTRUCT>(lParam);
+        if (hookStruct.dwExtraInfo == Win32Native.InjectedExtraInfo)
+        {
+            return false;
+        }
+
+        var settings = _settingsProvider();
+        if (settings.IsPaused)
+        {
+            return false;
+        }
+
+        var cursor = new PointInt(hookStruct.pt.X, hookStruct.pt.Y);
+        var wheelDelta = unchecked((short)((hookStruct.mouseData >> 16) & 0xFFFF));
+
+        var (isOverTaskbar, candidate) = _windowActivator.InspectWindowUnderCursor(cursor);
+        if (isOverTaskbar)
+        {
+            _volumeLocator.RequestRefreshIfStale(TimeSpan.FromSeconds(3));
+        }
+
+        string? processName = null;
+        if (!isOverTaskbar && settings.ExcludedProcesses.Count > 0 && candidate is { Handle: not 0 })
+        {
+            processName = _processNameCache.GetProcessNameForWindow(candidate.Handle, candidate.RawChildHandle);
+        }
+
+        var isOverTabStrip = false;
+        if (settings.EnableTabSwitchOnWheel && !isOverTaskbar && candidate is { Handle: not 0 })
+        {
+            isOverTabStrip = _tabStripLocator.IsPointOverTabStrip(
+                candidate.Handle,
+                candidate.ClassName,
+                candidate.RawChildClassName,
+                cursor);
+        }
+
+        var input = new WheelInput(
+            Cursor: cursor,
+            WheelDelta: wheelDelta,
+            IsShiftDown: Win32Native.IsKeyDown(Win32Native.VK_SHIFT),
+            IsCtrlDown: Win32Native.IsKeyDown(Win32Native.VK_CONTROL),
+            IsAltDown: Win32Native.IsKeyDown(Win32Native.VK_MENU),
+            IsInjected: false,
+            IsOverTaskbar: isOverTaskbar,
+            WindowUnderCursor: candidate,
+            IsOverTabStrip: isOverTabStrip,
+            ProcessName: processName);
+
+        var decision = WheelRouter.Route(input, settings, _volumeLocator.GetCachedVolumeHitRect());
+        DispatchWheelDecision(decision, settings);
+
+        return decision.SuppressOriginalWheel;
+    }
+
+    private bool HandleMiddleButtonDown(nint lParam)
+    {
+        var settings = _settingsProvider();
+        if (settings.IsPaused || !settings.EnableTaskbarMiddleClickMute)
+        {
+            return false;
+        }
+
+        var hookStruct = Marshal.PtrToStructure<Win32Native.MSLLHOOKSTRUCT>(lParam);
+        if (hookStruct.dwExtraInfo == Win32Native.InjectedExtraInfo)
+        {
+            return false;
+        }
+
+        var cursor = new PointInt(hookStruct.pt.X, hookStruct.pt.Y);
+        var decision = MouseButtonRouter.RouteMiddleClick(
+            cursor,
+            Win32Native.IsKeyDown(Win32Native.VK_SHIFT),
+            Win32Native.IsKeyDown(Win32Native.VK_CONTROL),
+            Win32Native.IsKeyDown(Win32Native.VK_MENU),
+            settings,
+            _volumeLocator.GetCachedVolumeHitRect());
+
+        if (!decision.SuppressClick || !decision.ToggleMasterMute)
+        {
+            return false;
+        }
+
+        _suppressNextMButtonUp = true;
+        TryEnqueue(() =>
+        {
+            var status = _volumeController.ToggleMute();
+            if (status is AudioStatus audioStatus)
+            {
+                _onAudioChanged?.Invoke(audioStatus);
+            }
+        });
+
+        return true;
+    }
+
+    private bool HandleLeftButtonDown(nint lParam)
+    {
+        var settings = _settingsProvider();
+        if (settings.IsPaused || !settings.EnableTitleBarShiftClickTopMost)
+        {
+            return false;
+        }
+
+        // Fast-path: ignore 99.9% of left clicks immediately when Shift-only is not held.
+        var isShiftOnly = Win32Native.IsKeyDown(Win32Native.VK_SHIFT) &&
+                          !Win32Native.IsKeyDown(Win32Native.VK_CONTROL) &&
+                          !Win32Native.IsKeyDown(Win32Native.VK_MENU);
+        if (!isShiftOnly)
+        {
+            return false;
+        }
+
+        var hookStruct = Marshal.PtrToStructure<Win32Native.MSLLHOOKSTRUCT>(lParam);
+        if (hookStruct.dwExtraInfo == Win32Native.InjectedExtraInfo)
+        {
+            return false;
+        }
+
+        var cursor = new PointInt(hookStruct.pt.X, hookStruct.pt.Y);
+        var (isOverTaskbar, candidate) = _windowActivator.InspectWindowUnderCursor(cursor);
+        if (isOverTaskbar || candidate is not { Handle: not 0 })
+        {
+            return false;
+        }
+
+        var isExcluded = false;
+        if (settings.ExcludedProcesses.Count > 0)
+        {
+            var processName = _processNameCache.GetProcessNameForWindow(candidate.Handle, candidate.RawChildHandle);
+            isExcluded = ExclusionPolicy.IsExcluded(processName, settings.ExcludedProcesses);
+        }
+
+        if (isExcluded)
+        {
+            return false;
+        }
+
+        var isOnCaption = IsPointOnWindowCaption(candidate.Handle, candidate.RawChildHandle, cursor);
+        var decision = MouseButtonRouter.RouteShiftLeftClickOnTitleBar(
+            candidate,
+            isShiftOnly: true,
+            isOnCaption: isOnCaption,
+            isExcludedApp: false,
+            settings);
+
+        if (!decision.SuppressClick || decision.ToggleTopMostWindowHandle is not nint handle)
+        {
+            return false;
+        }
+
+        _suppressNextLButtonUp = true;
+        TryEnqueue(() =>
+        {
+            var result = _topMostToggler.Toggle(handle);
+            if (result.Succeeded)
+            {
+                _onTopMostToggled?.Invoke(result);
+            }
+        });
+
+        return true;
+    }
+
+    private static bool IsPointOnWindowCaption(nint rootHwnd, nint rawChildHwnd, PointInt cursor)
+    {
+        var coords = Win32Native.MakeLParam(cursor.X, cursor.Y);
+
+        if (QueryHitTestCaption(rootHwnd, coords))
+        {
+            return true;
+        }
+
+        if (rawChildHwnd != 0 && rawChildHwnd != rootHwnd)
+        {
+            return QueryHitTestCaption(rawChildHwnd, coords);
+        }
+
+        return false;
+    }
+
+    private static bool QueryHitTestCaption(nint hwnd, nint lParamCoords)
+    {
+        var ok = Win32Native.SendMessageTimeout(
+            hwnd,
+            Win32Native.WM_NCHITTEST,
+            0,
+            lParamCoords,
+            Win32Native.SMTO_ABORTIFHUNG,
+            HitTestTimeoutMs,
+            out var hitResult);
+
+        return ok != 0 && hitResult == Win32Native.HTCAPTION;
+    }
+
+    private void DispatchWheelDecision(WheelDecision decision, KazaWheelSettings settings)
     {
         if (decision.VolumeNotches is float notches)
         {
-            TryEnqueue(() => _volumeController.AdjustMasterVolume(
-                notches,
-                settings.VolumeStepPercent,
-                settings.UnmuteOnVolumeUp));
+            TryEnqueue(() =>
+            {
+                var status = _volumeController.AdjustMasterVolume(
+                    notches,
+                    settings.VolumeStepPercent,
+                    settings.UnmuteOnVolumeUp);
+                if (status is AudioStatus audioStatus)
+                {
+                    _onAudioChanged?.Invoke(audioStatus);
+                }
+            });
             return;
         }
 

@@ -31,6 +31,11 @@ public static class WheelRouter
                 VolumeNotches: notches);
         }
 
+        if (!input.IsOverTaskbar && ExclusionPolicy.IsExcluded(input.ProcessName, settings.ExcludedProcesses))
+        {
+            return WheelDecision.PassThrough;
+        }
+
         nint? activateHandle = null;
         if (settings.EnableActivateOnWheel &&
             !input.IsOverTaskbar &&

@@ -248,4 +248,29 @@ public sealed class WheelRouterTests
         Assert.Equal(TabSwitchDirection.Previous, decision.TabSwitch!.Direction);
         Assert.Equal(TabSwitchShortcut.CtrlTab, decision.TabSwitch.Shortcut);
     }
+
+    [Fact]
+    public void Route_ExcludedProcess_PassesThroughWheelWithoutActivationOrHorizontalScroll()
+    {
+        var settings = new KazaWheelSettings(ExcludedProcesses: ["mstsc.exe"]);
+        var input = new WheelInput(
+            Cursor: new PointInt(500, 500),
+            WheelDelta: -120,
+            IsShiftDown: true,
+            IsCtrlDown: false,
+            IsAltDown: false,
+            IsInjected: false,
+            IsOverTaskbar: false,
+            WindowUnderCursor: InactiveStoreApp,
+            IsOverTabStrip: true,
+            ProcessName: "mstsc.exe");
+
+        var decision = WheelRouter.Route(input, settings, VolumeRect);
+
+        Assert.False(decision.SuppressOriginalWheel);
+        Assert.Null(decision.ActivateWindowHandle);
+        Assert.Null(decision.InjectHorizontalDelta);
+        Assert.Null(decision.TabSwitch);
+        Assert.Null(decision.FocusControlAtPoint);
+    }
 }

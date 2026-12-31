@@ -6,8 +6,16 @@ namespace KazaWheel.App.Native;
 internal static class Win32Native
 {
     public const int WH_MOUSE_LL = 14;
+    public const int WM_NCHITTEST = 0x0084;
+    public const int WM_LBUTTONDOWN = 0x0201;
+    public const int WM_LBUTTONUP = 0x0202;
+    public const int WM_MBUTTONDOWN = 0x0207;
+    public const int WM_MBUTTONUP = 0x0208;
     public const int WM_MOUSEWHEEL = 0x020A;
     public const int WM_MOUSEHWHEEL = 0x020E;
+
+    public const int HTCAPTION = 2;
+    public const uint SMTO_ABORTIFHUNG = 0x0002;
 
     public const int VK_TAB = 0x09;
     public const int VK_SHIFT = 0x10;
@@ -24,7 +32,19 @@ internal static class Win32Native
     public const int GWL_STYLE = -16;
     public const int GWL_EXSTYLE = -20;
     public const nint WS_DISABLED = 0x08000000;
+    public const nint WS_EX_TOPMOST = 0x00000008;
+    public const nint WS_EX_TRANSPARENT = 0x00000020;
+    public const nint WS_EX_TOOLWINDOW = 0x00000080;
     public const nint WS_EX_NOACTIVATE = 0x08000000;
+
+    public static readonly nint HWND_TOPMOST = new(-1);
+    public static readonly nint HWND_NOTOPMOST = new(-2);
+    public const uint SWP_NOSIZE = 0x0001;
+    public const uint SWP_NOMOVE = 0x0002;
+    public const uint SWP_NOACTIVATE = 0x0010;
+    public const int SW_SHOWNOACTIVATE = 4;
+
+    public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 
     public const int DWMWA_CLOAKED = 14;
     public const uint ASFW_ANY = 0xFFFFFFFF;
@@ -46,6 +66,8 @@ internal static class Win32Native
     public static readonly nuint InjectedExtraInfo = 0x4B5A5748; // "KZWH"
 
     public delegate nint LowLevelMouseProc(int nCode, nint wParam, nint lParam);
+
+    public delegate bool EnumWindowsProc(nint hwnd, nint lParam);
 
     public delegate void WinEventDelegate(
         nint hWinEventHook,
@@ -248,7 +270,53 @@ internal static class Win32Native
     [DllImport("user32.dll", SetLastError = true)]
     public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
 
+    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern nint SendMessageTimeout(
+        nint hWnd,
+        uint msg,
+        nuint wParam,
+        nint lParam,
+        uint fuFlags,
+        uint uTimeout,
+        out nint lpdwResult);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SetWindowPos(
+        nint hWnd,
+        nint hWndInsertAfter,
+        int x,
+        int y,
+        int cx,
+        int cy,
+        uint uFlags);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool ShowWindow(nint hWnd, int nCmdShow);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowText(nint hWnd, StringBuilder lpString, int nMaxCount);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, nint lParam);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern nint OpenProcess(uint dwDesiredAccess, [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle, uint dwProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool CloseHandle(nint hObject);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool QueryFullProcessImageName(nint hProcess, uint dwFlags, StringBuilder lpExeName, ref uint lpdwSize);
+
     public static bool IsKeyDown(int vKey) => (GetAsyncKeyState(vKey) & 0x8000) != 0;
+
+    public static nint MakeLParam(int low, int high) =>
+        (nint)(((uint)(ushort)low) | (((uint)(ushort)high) << 16));
 
     public static INPUT CreateKeyInput(int virtualKey, bool keyUp, bool extendedKey = false)
     {
@@ -307,6 +375,18 @@ internal static class Win32Native
 
         var buffer = new StringBuilder(256);
         var length = GetClassName(hwnd, buffer, buffer.Capacity);
+        return length > 0 ? buffer.ToString(0, length) : string.Empty;
+    }
+
+    public static string GetWindowTitle(nint hwnd)
+    {
+        if (hwnd == 0)
+        {
+            return string.Empty;
+        }
+
+        var buffer = new StringBuilder(256);
+        var length = GetWindowText(hwnd, buffer, buffer.Capacity);
         return length > 0 ? buffer.ToString(0, length) : string.Empty;
     }
 
