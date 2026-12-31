@@ -9,6 +9,7 @@
     <LangVersion>latest</LangVersion>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\KazaWheel.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>KazaWheel</AssemblyName>
     <RootNamespace>KazaWheel.App</RootNamespace>
@@ -16,6 +17,11 @@
     <PublishSingleFile Condition="'$(Configuration)' == 'Release'">true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract Condition="'$(Configuration)' == 'Release'">true</IncludeNativeLibrariesForSelfExtract>
   </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\KazaWheel.ico" />
+    <EmbeddedResource Include="Assets\KazaWheelPaused.ico" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\KazaWheel.Core\KazaWheel.Core.csproj" />

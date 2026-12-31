@@ -175,6 +175,18 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private static Icon CreateTrayIcon(bool isPaused)
     {
+        var resourceName = isPaused
+            ? "KazaWheel.App.Assets.KazaWheelPaused.ico"
+            : "KazaWheel.App.Assets.KazaWheel.ico";
+
+        var assembly = typeof(TrayApplicationContext).Assembly;
+        using var stream = assembly.GetManifestResourceStream(resourceName);
+        if (stream is not null)
+        {
+            return new Icon(stream, SystemInformation.SmallIconSize);
+        }
+
+        // Safe fallback if embedded resource is ever unavailable.
         using var bitmap = new Bitmap(32, 32);
         using (var g = Graphics.FromImage(bitmap))
         {
@@ -184,12 +196,6 @@ internal sealed class TrayApplicationContext : ApplicationContext
             var fill = isPaused ? Color.FromArgb(140, 140, 140) : Color.FromArgb(30, 144, 255);
             using var bgBrush = new SolidBrush(fill);
             g.FillEllipse(bgBrush, 2, 2, 28, 28);
-
-            using var whitePen = new Pen(Color.White, 2.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-            // Minimal pinwheel / mouse-wheel motif
-            g.DrawLine(whitePen, 16, 7, 16, 25);
-            g.DrawLine(whitePen, 7, 16, 25, 16);
-            g.DrawEllipse(whitePen, 12, 12, 8, 8);
         }
 
         var hIcon = bitmap.GetHicon();

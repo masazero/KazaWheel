@@ -1,5 +1,5 @@
 ﻿#ifndef AppVersion
-  #define AppVersion "0.3.1"
+  #define AppVersion "0.3.2"
 #endif
 
 #ifndef SourceDir
@@ -23,6 +23,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
 OutputDir={#OutputDir}
 OutputBaseFilename=KazaWheel-v{#AppVersion}-Setup
+SetupIconFile=..\src\KazaWheel.App\Assets\KazaWheel.ico
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
