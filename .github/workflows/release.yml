@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   build-windows:
@@ -96,6 +97,59 @@ jobs:
           }
           Get-ChildItem out/release
 
+      - name: Stage Windows installer for SignPath
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path sign-input | Out-Null
+          $installers = Get-ChildItem "out/release/*.exe" -ErrorAction SilentlyContinue
+          if (-not $installers) { throw "No Windows installer .exe found in out/release/" }
+          foreach ($f in $installers) {
+            Copy-Item $f.FullName "sign-input/" -Force
+          }
+          Get-ChildItem "sign-input/"
+
+      - name: Upload unsigned installer as workflow artifact
+        id: unsigned-installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: kazawheel-windows-installers
+          path: sign-input/
+          retention-days: 14
+
+      - name: Sign Windows installer with SignPath Foundation
+        if: vars.SIGNPATH_ENABLED == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'kazawheel' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.unsigned-installers.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 1800
+          output-artifact-directory: signed-installers
+
+      - name: Replace installer with signed binary & verify signature
+        if: vars.SIGNPATH_ENABLED == 'true'
+        shell: pwsh
+        run: |
+          $zips = Get-ChildItem "signed-installers" -Recurse -Filter "*.zip" -ErrorAction SilentlyContinue
+          foreach ($z in $zips) {
+            Expand-Archive -Path $z.FullName -DestinationPath "signed-installers/extracted" -Force
+          }
+          $signedFiles = Get-ChildItem "signed-installers" -Recurse -File | Where-Object { $_.Extension -in '.exe', '.msi' }
+          if (-not $signedFiles) {
+            throw "No signed .exe or .msi files found in signed-installers/"
+          }
+          foreach ($f in $signedFiles) {
+            $sig = Get-AuthenticodeSignature -FilePath $f.FullName
+            if (-not $sig.SignerCertificate) {
+              throw "Expected signed file but found no SignerCertificate on $($f.Name) (Status: $($sig.Status))"
+            }
+            Write-Host "Verified signature on $($f.Name): $($sig.SignerCertificate.Subject) [$($sig.Status)]"
+            Copy-Item $f.FullName "out/release/$($f.Name)" -Force
+          }
+
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -104,9 +158,22 @@ jobs:
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: >
-          gh release create ${{ github.ref_name }} out/release/*
-          --title "KazaWheel ${{ github.ref_name }} (Windows 11)"
-          --notes "Windows 11 向けビルド済みパッケージです。`Setup.exe`（インストーラ版・自動起動タスク自動登録付き）をそのまま実行するのがおすすめです。ポータブル版（`standalone.zip` / `lightweight.zip`）も同梱しています。"
+          RELEASE_TAG: ${{ github.ref_name }}
+          SIGNPATH_ENABLED: ${{ vars.SIGNPATH_ENABLED }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          $notes = 'Windows 11 向けビルド済みパッケージです。`Setup.exe`（インストーラ版・自動起動タスク自動登録付き）をそのまま実行するのがおすすめです。ポータブル版（`standalone.zip` / `lightweight.zip`）も同梱しています。'
+          if ($env:SIGNPATH_ENABLED -eq "true") {
+            $notes += "`n`nFree code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/)."
+          }
+          $assets = Get-ChildItem "out/release/*" | ForEach-Object { $_.FullName }
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $assets --clobber
+          } else {
+            gh release create $tag $assets --title "KazaWheel $tag (Windows 11)" --notes $notes
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Failed to publish GitHub Release for $tag" }

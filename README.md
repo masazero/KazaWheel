@@ -64,3 +64,22 @@ dotnet publish src/KazaWheel.App/KazaWheel.App.csproj -c Release -r win-x64 -p:S
 # ランタイム同梱（.NET 未インストール PC でもそのまま動く完全単体版）
 dotnet publish src/KazaWheel.App/KazaWheel.App.csproj -c Release -r win-x64 -p:SelfContained=true -o publish/win-x64
 ```
+
+---
+
+## コード署名ポリシー・セキュリティ（Code Signing Policy）
+
+- 配布バイナリはすべて本公開リポジトリのソースコードから GitHub Actions（[`.github/workflows/release.yml`](.github/workflows/release.yml)）で自動ビルドされています。
+- ビルド透明性・署名範囲・プライバシー方針の詳細は **[Code Signing Policy (`CODE_SIGNING_POLICY.md`)](CODE_SIGNING_POLICY.md)** をご覧ください。
+- **License**: [MIT License](LICENSE)
+
+---
+
+## English Overview
+
+**KazaWheel** is a free, open-source (MIT) lightweight Windows 11 mouse wheel utility written in C# (.NET 8).
+
+- **Key Features**: Activate/focus windows and inputs under the cursor on wheel scroll, scroll over tab bars to switch tabs (browsers, VS Code, Excel, Explorer, Terminal), `Shift + Wheel` horizontal scrolling, adjust system volume or middle-click mute over the Windows 11 taskbar speaker icon, `Shift + Left-Click` title bar to toggle Always-on-Top, unobtrusive translucent OSD, and per-app exclusion list.
+- **Download**: Get the latest Windows 11 x64 installer (`Setup.exe`) or portable ZIP on [GitHub Releases](https://github.com/masazero/KazaWheel/releases).
+- **Code Signing Policy & Privacy**: See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md). KazaWheel collects zero telemetry and operates strictly locally.
+
